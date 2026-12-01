@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MICRO GP — Le championnat de la table basse</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="loading"><div class="logo">MICRO<span>GP</span></div><p>Construction de la maquette…</p></div>
+
+<div id="hud" class="hidden">
+  <div id="topbar" class="glass">
+    <div id="sessName"></div><div id="sessTrack"></div><div id="clock"></div><div id="flagBox"></div>
+  </div>
+  <div id="tower" class="glass"></div>
+  <div id="card" class="glass"></div>
+  <div id="ticker"></div>
+  <div id="lights"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="bigmsg"></div>
+  <button id="goBtn" class="cta hidden">LANCER LA COURSE</button>
+  <div id="bar" class="glass">
+    <div class="grp"><button id="bPause" title="Pause (Espace)">⏸</button>
+      <button class="sp on" data-sp="1">×1</button><button class="sp" data-sp="2">×2</button><button class="sp" data-sp="4">×4</button><button class="sp" data-sp="8">×8</button></div>
+    <div class="grp"><label>Caméra</label>
+      <button class="cam on" data-cam="libre">Libre</button><button class="cam" data-cam="suivi">Suivi</button><button class="cam" data-cam="tv">TV</button><button class="cam" data-cam="chase">Embarquée</button><button class="cam" data-cam="heli">Hélico</button></div>
+    <div class="grp"><label>☀️</label><input id="rain" type="range" min="0" max="100" value="0"><label>🌧️</label>
+      <label class="chk"><input id="autoW" type="checkbox"> auto</label></div>
+    <div class="grp"><label>Heure <b id="hourLbl">14h</b></label><input id="hour" type="range" min="5" max="24" step="0.25" value="14"></div>
+    <div class="grp"><button id="bSkip" title="Terminer la session en accéléré">Passer ⏭</button><button id="bMenu">Menu</button></div>
+  </div>
+  <div id="results" class="glass hidden"></div>
+</div>
+
+<div id="menu" class="hidden">
+  <header><div class="logo">MICRO<span>GP</span></div><div class="sub">Le championnat de la table basse</div>
+    <nav><button data-tab="gp" class="on">Grand Prix</button><button data-tab="pilotes">Pilotes & voitures</button><button data-tab="classement">Classement</button><button data-tab="reglages">Réglages</button></nav></header>
+  <main id="tab"></main>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
