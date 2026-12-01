@@ -9,8 +9,8 @@ export const CAR_TYPES = [
 export const LIVERIES = ['Uni', 'Bande centrale', 'Bicolore', 'Nez & queue'];
 
 const SPEC = {
-  f1: { n: 3, body: [[-2.3, .3, .3, .62], [-1.7, .48, .2, .9], [-0.9, .72, .18, .78], [-0.1, .7, .18, .68], [0.5, .42, .2, .66], [1.3, .26, .26, .52], [2.35, .13, .3, .42]],
-    wheels: { r: .42, w: .46, fx: 1.55, rx: -1.6, z: .95 }, num: [1.05, .6, .42], open: [0.05, .84] },
+  f1: { n: 2.6, body: [[-2.35, .16, .3, .5], [-1.9, .3, .2, .62], [-1.3, .36, .16, .96], [-0.7, .38, .14, .92], [-0.2, .36, .14, .72], [0.5, .33, .16, .6], [1.2, .24, .2, .5], [2.0, .15, .26, .42], [2.78, .09, .24, .34]],
+    wheels: { r: .36, w: .34, rw: .44, fx: 1.75, rx: -1.65, z: .8 }, num: [1.42, .49, .3], open: [-0.05, .8] },
   gt: { n: 4, body: [[-2.25, .78, .36, .84], [-2.0, .92, .26, .96], [-1.1, .96, .2, 1.0], [0, .96, .2, .93], [1.0, .95, .2, .84], [1.8, .9, .22, .7], [2.2, .76, .3, .56]],
     cabin: [[-1.55, .55, .9, .98], [-1.0, .74, .9, 1.27], [-0.15, .76, .88, 1.3], [0.65, .68, .84, .98]], ct: .3, cn: 3.5,
     wheels: { r: .36, w: .3, fx: 1.38, rx: -1.36, z: .84 }, num: [-0.55, 1.305, .7] },
@@ -73,15 +73,22 @@ function loft(st, n, taper, colFn) {
   return g;
 }
 
-const wheelCache = {};
+const wheelCache = {}, ringCache = {};
 function wheelGeo(r, w) {
   const key = r + '_' + w; if (wheelCache[key]) return wheelCache[key];
-  const tyre = tint(new THREE.CylinderGeometry(r, r, w, 20).rotateX(Math.PI / 2), new THREE.Color(0x121212));
-  const rim = tint(new THREE.CylinderGeometry(r * 0.62, r * 0.62, w + 0.02, 14).rotateX(Math.PI / 2), new THREE.Color(0xb8bcc4));
-  const parts = [tyre, rim];
-  for (let i = 0; i < 3; i++) parts.push(tint(new THREE.BoxGeometry(r * 1.2, r * 0.16, w + 0.04).rotateZ(i * Math.PI / 3), new THREE.Color(0x30333a)));
+  const tyre = tint(new THREE.CylinderGeometry(r, r, w * 0.82, 22).rotateX(Math.PI / 2), new THREE.Color(0x101010));
+  const sh1 = tint(new THREE.CylinderGeometry(r * 0.94, r, w * 0.09, 22).rotateX(Math.PI / 2).translate(0, 0, w * 0.455), new THREE.Color(0x0c0c0c)), sh2 = tint(new THREE.CylinderGeometry(r, r * 0.94, w * 0.09, 22).rotateX(Math.PI / 2).translate(0, 0, -w * 0.455), new THREE.Color(0x0c0c0c));
+  const rim = tint(new THREE.CylinderGeometry(r * 0.6, r * 0.6, w + 0.03, 16).rotateX(Math.PI / 2), new THREE.Color(0x24262b));
+  const hub = tint(new THREE.CylinderGeometry(r * 0.16, r * 0.16, w + 0.07, 8).rotateX(Math.PI / 2), new THREE.Color(0xc8ccd4));
+  const parts = [tyre, sh1, sh2, rim, hub];
+  for (let i = 0; i < 5; i++) parts.push(tint(new THREE.BoxGeometry(r * 1.1, r * 0.1, w + 0.045).rotateZ(i * Math.PI / 5), new THREE.Color(0x9aa0aa)));
   return (wheelCache[key] = mergeGeometries(parts));
 }
+function ringGeo(r, w) { const key = r + '_' + w; return ringCache[key] || (ringCache[key] = new THREE.CylinderGeometry(r * 0.79, r * 0.79, w + 0.012, 22, 1, true).rotateX(Math.PI / 2)); }
+export const TYRE_COL = { S: 0xe10600, M: 0xffd200, H: 0xf2f2f2, P: 0x1e6fff };
+export const ringMats = Object.fromEntries(Object.entries(TYRE_COL).map(([k, c]) => [k, new THREE.MeshBasicMaterial({ color: c })]));
+const capGeoCache = {};
+function capGeo(r, w) { const key = r + '_' + w; return capGeoCache[key] || (capGeoCache[key] = mergeGeometries([new THREE.RingGeometry(r * 0.62, r * 0.8, 22).translate(0, 0, w / 2 + 0.008), new THREE.RingGeometry(r * 0.62, r * 0.8, 22).rotateY(Math.PI).translate(0, 0, -w / 2 - 0.008)])); }
 
 function numberTex(num, c1) {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
@@ -104,12 +111,19 @@ export function makeCar(e) {
   const paint = [loft(sp.body, sp.n, 0, colFn)], dark = [];
   if (sp.cabin) dark.push(loft(sp.cabin, sp.cn, sp.ct, () => glass));
   const t = e.type;
+  let fwG = null, rwG = null;
   if (t === 'f1') {
-    paint.push(box(.5, .05, 1.9, 2.3, .2, 0, c2), box(.5, .26, .04, 2.3, .3, .95, c1), box(.5, .26, .04, 2.3, .3, -.95, c1));
-    paint.push(box(.42, .05, 1.5, -2.2, 1.02, 0, c2), box(.36, .05, 1.5, -2.2, .72, 0, c2), box(.55, .6, .05, -2.2, .78, .76, c1), box(.55, .6, .05, -2.2, .78, -.76, c1));
-    paint.push(box(.7, .3, .3, -.75, .95, 0, c1));
-    dark.push(box(.7, .1, .4, .15, .7, 0, carbon), tint(new THREE.TorusGeometry(.3, .035, 6, 14, Math.PI).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2).translate(.2, .88, 0), carbon), box(.05, .3, .05, .5, .78, 0, carbon));
-    dark.push(box(2.0, .04, 1.3, -.4, .15, 0, carbon));
+    const pod = [[-1.75, .2, .14, .42], [-1.1, .3, .12, .58], [-0.3, .33, .12, .62], [0.35, .3, .14, .6], [0.62, .22, .2, .54]];
+    paint.push(loft(pod, 3, 0, colFn).translate(0, 0, .56), loft(pod, 3, 0, colFn).translate(0, 0, -.56));
+    paint.push(box(.5, .12, .5, -.35, .76, 0, c1));
+    for (const sd of [1, -1]) { paint.push(box(.14, .08, .2, .38, .74, sd * .44, c2)); dark.push(box(.03, .03, .16, .38, .7, sd * .36, carbon)); dark.push(box(.06, .22, .32, .66, .37, sd * .56, glass)); }
+    dark.push(box(3.5, .04, 1.5, -.25, .1, 0, carbon), box(.55, .2, 1.1, -2.3, .22, 0, carbon), box(.78, .09, .36, .02, .705, 0, carbon), box(.16, .12, .2, -.98, .98, 0, glass), box(.12, .07, .07, -1.25, 1.02, 0, carbon));
+    dark.push(tint(new THREE.TorusGeometry(.27, .032, 6, 14, Math.PI).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2).translate(.1, .87, 0), carbon), box(.05, .2, .05, .37, .78, 0, carbon));
+    for (const [ax, zz] of [[1.75, .5], [-1.65, .52]]) for (const sd of [1, -1]) { dark.push(box(.05, .03, .62, ax + .12, .42, sd * zz, carbon), box(.05, .03, .62, ax - .14, .3, sd * zz, carbon), box(.04, .03, .62, ax, .36, sd * zz, carbon)); }
+    const fw = [box(.55, .03, 1.86, 2.62, .14, 0, c2), box(.6, .2, .03, 2.58, .22, .93, c1), box(.6, .2, .03, 2.58, .22, -.93, c1)];
+    for (const sd of [1, -1]) fw.push(box(.24, .025, .78, 2.46, .2, sd * .53, c1), box(.2, .025, .74, 2.38, .26, sd * .55, c2));
+    const rw = [box(.36, .04, 1.0, -2.3, 1.0, 0, c2), box(.2, .035, 1.0, -2.46, .9, 0, c1), box(.62, .52, .03, -2.32, .8, .5, c1), box(.62, .52, .03, -2.32, .8, -.5, c1), box(.22, .03, .9, -2.3, .5, 0, c2), box(.07, .42, .07, -2.18, .72, 0, carbon)];
+    fwG = mergeGeometries(fw); rwG = mergeGeometries(rw);
   } else if (t === 'gt') {
     dark.push(box(.38, .05, 1.7, -2.12, 1.22, 0, carbon), box(.06, .26, .05, -2.05, 1.08, .6, carbon), box(.06, .26, .05, -2.05, 1.08, -.6, carbon), box(.3, .04, 1.8, 2.15, .24, 0, carbon), box(.3, .2, 1.4, -2.2, .34, 0, carbon));
   } else if (t === 'proto') {
@@ -134,8 +148,10 @@ export function makeCar(e) {
   else dark.push(tint(new THREE.SphereGeometry(.17, 10, 8).translate(sp.cabin[1][0] + .5, sp.cabin[1][3] - .22, .3), c3));
   const g = new THREE.Group(); g.rotation.order = 'YZX';
   const bodyG = new THREE.Group(); g.add(bodyG);
-  const pm = new THREE.Mesh(mergeGeometries(paint.map(p => p.index ? p : p)), paintMat), dm = new THREE.Mesh(mergeGeometries(dark), darkMat);
+  const pm = new THREE.Mesh(mergeGeometries(paint), paintMat), dm = new THREE.Mesh(mergeGeometries(dark), darkMat);
   pm.castShadow = dm.castShadow = true; pm.receiveShadow = true; bodyG.add(pm, dm);
+  let fwM = null, rwM = null;
+  if (fwG) { fwM = new THREE.Mesh(fwG, paintMat); rwM = new THREE.Mesh(rwG, paintMat); fwM.castShadow = rwM.castShadow = true; bodyG.add(fwM, rwM); }
   // feux
   const fx = sp.body[sp.body.length - 1][0], rxx = sp.body[0][0], fw = sp.body[sp.body.length - 2][1] * 0.7, rw = sp.body[1][1] * 0.75;
   const fy = (sp.body[sp.body.length - 1][2] + sp.body[sp.body.length - 1][3]) / 2 + 0.03, ryy = (sp.body[0][2] + sp.body[0][3]) / 2 + 0.05;
@@ -153,15 +169,16 @@ export function makeCar(e) {
   if (sp.cabin && sp.n >= 4) { const b3 = sp.body[3], sz = Math.min(0.5, (b3[3] - b3[2]) * 0.62), sy = (b3[2] + b3[3]) / 2 + 0.02;
     for (const sd of [1, -1]) { const pl = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), nm.material); pl.position.set(-0.15, sy, sd * (b3[1] + 0.012)); if (sd < 0) pl.rotation.y = Math.PI; bodyG.add(pl); } }
   // roues
-  const w = sp.wheels, wg = wheelGeo(w.r, w.w), wheels = [];
+  const w = sp.wheels, wheels = [], rings = [];
   for (const [x, z, front] of [[w.fx, w.z, 1], [w.fx, -w.z, 1], [w.rx, w.z, 0], [w.rx, -w.z, 0]]) {
-    const piv = new THREE.Group(); piv.position.set(x, w.r, z); const m = new THREE.Mesh(wg, wheelMat); m.castShadow = true; piv.add(m); g.add(piv); wheels.push({ piv, m, front });
+    const ww = front ? w.w : (w.rw || w.w), piv = new THREE.Group(); piv.position.set(x, w.r, z); const m = new THREE.Mesh(wheelGeo(w.r, ww), wheelMat); m.castShadow = true;
+    const ring = new THREE.Mesh(capGeo(w.r, ww), ringMats.M); m.add(ring); rings.push(ring); piv.add(m); g.add(piv); wheels.push({ piv, m, front });
   }
-  g.userData = { wheels, body: bodyG, tailMat, r: w.r, beam, numTex: nm.material.map, len: fx - rxx };
+  g.userData = { rings, fw: fwM, rw: rwM, tyre: 'M', wheels, body: bodyG, tailMat, r: w.r, beam, numTex: nm.material.map, len: fx - rxx };
   return g;
 }
 
-export function disposeCar(g) { g.userData.tailMat.dispose(); g.userData.numTex.dispose(); g.traverse(o => { if (o.geometry && !Object.values(wheelCache).includes(o.geometry)) o.geometry.dispose(); }); }
+export function disposeCar(g) { g.userData.tailMat.dispose(); g.userData.numTex.dispose(); g.traverse(o => { if (o.geometry && !Object.values(wheelCache).includes(o.geometry) && !Object.values(capGeoCache).includes(o.geometry)) o.geometry.dispose(); }); }
 
 // Pilote à pied
 const suitMatCache = {};

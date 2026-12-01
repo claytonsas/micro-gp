@@ -6,6 +6,7 @@ const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const rnd = Math.random;
 function gauss() { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) * 1.73; }
 
+const TYG = { S: 1.016, M: 1, H: 0.987 }, TYW = { S: 1.6, M: 1, H: 0.62 };
 const LEN = { f1: 4.75, gt: 4.5, proto: 4.95, stock: 5.05, rally: 4.05, retro: 4.35, pickup: 5.05 };
 export const POINTS = [25, 20, 16, 13, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 export const PODIUM_R = [-22, -25.2, -18.8], PODIUM_H = [1.0, 0.7, 0.5];
@@ -15,7 +16,7 @@ export class Sim {
     this.tr = track; this.L = track.L; this.type = o.type; this.o = o; this.t = 0;
     this.wet = o.wet || 0; this.chaos = o.chaos ?? 1;
     this.events = []; this.fx = []; this.haz = []; this.act = [];
-    this.lights = 0; this.flag = false; this.done = false; this.fastest = null; this.finCount = 0; this.leader = null; this._oc = 0;
+    this.lights = 0; this.vsc = false; this.vscV = 90; this.flag = false; this.done = false; this.fastest = null; this.finCount = 0; this.leader = null; this._oc = 0;
     this.cars = entries.map((e, i) => this.mkCar(e, i));
     if (this.type === 'race') {
       this.phase = 'grid';
@@ -36,12 +37,13 @@ export class Sim {
     const pace0 = 1 + gauss() * 0.006 + Math.min(e.points || 0, 200) * 0.00005;
     return { i, e, team: e.team, pace0, pace: pace0, dist: 0, s: 0, d: 0, v: 0, yaw: 0, spin: 0, spinRate: 0, spinT: 0, slide: 0, state: 'garage', surf: 0,
       lapT0: 0, lapValid: false, last: 0, best: 0, laps: 0, finished: false, finT: 0, rank: 0, pos: i + 1, gridPos: 0,
-      damage: 0, wear: 0, tyre: this.wet > 0.3 ? 'P' : 'S', wantPit: false, pits: 0, boxT: 0, pitChk: -1,
+      damage: 0, wear: 0, tyre: this.pickTyre(), boost: 0, boxT0: 1, wantPit: false, pits: 0, boxT: 0, pitChk: -1,
       err: 1, errT: 0, aggr: 0.75 + rnd() * 0.5, passSide: 0, passO: null, passT: 0, steer: 0, ax: 0, brake: false, draft: false,
-      len: LEN[e.type] || 4.6, hop: 0, hopV: 0, rollA: 0, rollV: 0, wob: 0, anim: null, departT: 0, stint: 0, outT: 0, removed: false, hitT: -9, react: 0, d0: 0,
+      len: LEN[e.type] || 4.6, hop: 0, hopV: 0, rollA: 0, rollV: 0, wob: 0, lock: 0, anim: null, departT: 0, stint: 0, outT: 0, removed: false, hitT: -9, react: 0, d0: 0,
       boxS: PIT.box0 + PIT.boxStep * e.team, stopS: PIT.box0 + PIT.boxStep * e.team + (e.slot ? -2.3 : 2.05), gs: PIT.box0 + PIT.boxStep * e.team + (e.slot ? 2.1 : -2.1),
       pilot: { vis: false, r: 0, d: 0, y: 0, walk: 0, st: 'in', t: 0, face: 0, wp: null } };
   }
+  pickTyre(soft) { if (this.wet > 0.3) return 'P'; const r = rnd(); return soft ? (r < 0.6 ? 'S' : 'M') : r < 0.36 ? 'S' : r < 0.76 ? 'M' : 'H'; }
   rel(c) { return c.s > this.L / 2 ? c.s - this.L : c.s; }
   setRel(c, r) { const lap = Math.floor(c.dist / this.L); let nd = lap * this.L + r; if (r < 0) nd += this.L; if (nd - c.dist > this.L / 2) nd -= this.L; if (c.dist - nd > this.L / 2) nd += this.L; c.dist = nd; c.s = ((nd % this.L) + this.L) % this.L; }
   toGarage(c) { c.state = 'garage'; c.v = 0; this.setRel(c, c.gs); c.d = PIT.garD; c.yaw = -Math.PI / 2; c.spin = 0; c.slide = 0; c.rollA = 0; c.hop = 0; c.pilot.st = 'out'; c.pilot.vis = true; }
@@ -72,6 +74,9 @@ export class Sim {
       if (c.removed || c.state === 'garage' || c.anim) continue; act.push(c);
       if ((c.state === 'spin' || c.state === 'out') && Math.abs(c.d) < 9) this.haz.push(c);
     }
+    if (this.type === 'race') { let v = false; for (const h of this.haz) if (h.state === 'out' && Math.abs(h.d) < 7.6 && h.hop <= 0) v = true;
+      if (v && !this.vsc && this.phase === 'green') { this.vsc = true; this.ev('vsc', 'Voiture de sécurité virtuelle : tout le monde ralentit'); } else if (!v && this.vsc) { this.vsc = false; this.ev('green', 'Drapeau vert : la course est relancée !'); } }
+    this.vscV += ((this.vsc ? 36 : 90) - this.vscV) * Math.min(1, dt * 0.7);
     act.sort((a, b) => a.s - b.s); for (let p = 0; p < act.length; p++) act[p]._p = p;
     for (const c of this.cars) this.updCar(c, dt);
     this.collide();
@@ -110,13 +115,13 @@ export class Sim {
         if (this.phase === 'run' && this.clock > 25) {
           if (p.st === 'out' && T >= c.departT - 2.2) { p.st = 'board'; p.t = 0; }
           if (p.st === 'in' && T >= c.departT && this.laneClear(c, true)) {
-            c.tyre = this.wet > 0.3 ? 'P' : 'S'; c.wear = 0; c.stint = 2 + ((rnd() * 3) | 0); c.wantPit = false; c.lapValid = false;
+            c.tyre = this.pickTyre(true); c.wear = 0; c.stint = 2 + ((rnd() * 3) | 0); c.wantPit = false; c.lapValid = false;
             c.anim = this.garageOut(c);
           }
         }
         break;
       }
-      case 'grid': if (this.phase === 'green' && T >= this.greenT + c.react) c.state = 'track'; break;
+      case 'grid': if (this.phase === 'green' && T >= this.greenT + c.react) { c.state = 'track'; this.emit('smoke', c, 1); this.emit('skid', c, 1, 0); } break;
       case 'track': case 'pitin': case 'pitout': this.drive(c, dt); break;
       case 'box': {
         c.v = 0; c.boxT -= dt;
@@ -148,10 +153,10 @@ export class Sim {
     let idx = (c.s / ds) | 0; if (idx >= n) idx = n - 1;
     const k = tr.k[idx], ke = tr.ke[idx], r = c.s > L / 2 ? c.s - L : c.s, wet = this.wet;
     const onTrack = c.state === 'track';
-    const tyreG = c.tyre === 'S' ? 1 - 0.45 * wet : 0.9 - 0.12 * wet;
+    const tyreG = c.tyre !== 'P' ? (1 - 0.45 * wet) * TYG[c.tyre] : 0.9 - 0.12 * wet;
     const off = onTrack && Math.abs(c.d) > HW + 0.4;
     const dmg = Math.min(c.damage, 1);
-    const gripF = c.pace * c.pace * tyreG * (1 - 0.22 * c.wear) * (1 - 0.25 * dmg) * (off ? 0.55 : 1);
+    const gripF = c.pace * c.pace * tyreG * (1 - 0.13 * Math.min(1.3, c.wear)) * (1 - 0.25 * dmg) * (off ? 0.55 : 1);
     const grip = 24 * gripF, brakeA = 27 * Math.min(1, gripF + 0.1);
     let top = 78 * c.pace * (1 - 0.22 * dmg) * (c.tyre === 'P' ? 0.985 : 1) * (c.draft ? 1.05 : 1);
     c.spin -= c.spin * Math.min(1, 4 * dt); c.wob *= Math.exp(-3 * dt);
@@ -165,10 +170,11 @@ export class Sim {
     if (onTrack) {
       if (this.type === 'race' && !c.finished && this.phase === 'green' && r > PIT.entry - 170 && r < PIT.entry - 150 && c.pitChk !== c.laps) {
         c.pitChk = c.laps; const left = this.o.laps - c.laps - 1;
-        if (left >= 1 && (c.wear > 0.72 || c.damage > 0.3 || (c.tyre === 'S' && wet > 0.4 + rnd() * 0.25) || (c.tyre === 'P' && wet < 0.2 - rnd() * 0.12))) c.wantPit = true;
+        if (left >= 1 && (c.wear > 0.72 || c.damage > 0.3 || (c.tyre !== 'P' && wet > 0.4 + rnd() * 0.25) || (c.tyre === 'P' && wet < 0.2 - rnd() * 0.12))) c.wantPit = true;
         else if (c.damage > 0.6) c.wantPit = true;
       }
       if (c.finished) vt = Math.min(vt, 40);
+      if (this.vscV < 85) vt = Math.min(vt, this.vscV);
       if (c.wantPit && r > PIT.entry - 140 && r < PIT.entry) { dT = 4.6; vt = Math.min(vt, Math.sqrt(36 * 36 + 2 * brakeA * (PIT.entry - r))); }
       if (c.wantPit && r >= PIT.entry && r < PIT.entry + 14 && c.d > 0.5) { c.state = 'pitin'; c.d0 = c.d; c.passO = null; }
       for (const h of this.haz) { if (h === c) continue; let g = h.s - c.s; if (g < 0) g += L; if (g < 120 && g > 2) { vt = Math.min(vt, 28 + g * 0.2); if (Math.abs(h.d - dT) < 3.2) dT = h.d > 0 ? h.d - 3.4 : h.d + 3.4; } }
@@ -199,7 +205,7 @@ export class Sim {
         if (gap < 5.4 && !pq) { if (al < 2.6 && onTrack) dT = clamp(o.d - (lat >= 0 ? 1 : -1) * 2.9, -5.2, 5.2); continue; }
         if (al < 2.25 || pq) {
           const free = gap - 5.0, vF = Math.sqrt(o.v * o.v + 1.4 * brakeA * Math.max(free - 1.5, 0));
-          if (onTrack && !pq && vt > o.v + 0.6 && free < 7 + Math.max(0, c.v - o.v) * 1.7 + c.v * 0.12 && c.passO !== o) {
+          if (onTrack && !pq && !this.vsc && vt > o.v + 0.6 && free < 7 + Math.max(0, c.v - o.v) * 1.7 + c.v * 0.12 && c.passO !== o) {
             const kk = tr.kw[(idx + 12) % n]; let side = kk > 0.004 ? 1 : kk < -0.004 ? -1 : (o.d > 0 ? -1 : 1);
             if (o.d * side > 1.6) side = -side;
             let tgt = o.d + side * 2.9; if (Math.abs(tgt) > 5.1) { side = -side; tgt = o.d + side * 2.9; }
@@ -218,7 +224,8 @@ export class Sim {
     // longitudinal
     const v0 = c.v;
     if (c.v < vt) { let a = 15 * (1 - (c.v / top) * (c.v / top)) * Math.min(1, gripF + 0.15); if (off) a *= 0.5; if (a < 0) a = 0; c.v += Math.min(a * dt, vt - c.v); c.brake = false; }
-    else { const dec = Math.min(brakeA * dt, c.v - vt); c.v -= dec; c.brake = dec > 5 * dt; }
+    else { const dec = Math.min(brakeA * dt, c.v - vt); c.v -= dec; c.brake = dec > 5 * dt; if (onTrack && dec >= brakeA * dt * 0.99 && c.v > 25 && rnd() < dt * (0.25 + c.wear * 0.5)) { c.lock = 0.5; } }
+    if (c.lock > 0) { c.lock -= dt; if (c.brake && rnd() < dt * 30) { this.emit('smoke', c, 1); this.emit('skid', c, 1, c.yaw); } }
     let adv;
     if (!scripted) {
       const aReq = c.v * c.v * ke;
@@ -240,7 +247,7 @@ export class Sim {
     }
     c.ax += ((c.v - v0) / dt - c.ax) * Math.min(1, 6 * dt);
     this.advance(c, adv);
-    c.wear += adv / (L * 16) * (c.tyre === 'P' && wet < 0.2 ? 3 : 1);
+    c.wear += adv / (L * 9) * (c.tyre === 'P' ? (wet < 0.2 ? 3 : 1) : TYW[c.tyre]);
     if (c.state === 'track') {
       if (off) {
         const grav = c.d > 0 ? tr.surfL[idx] === 1 : tr.surfR[idx] === 1;
@@ -289,7 +296,7 @@ export class Sim {
     if (this.type === 'race') {
       if (c.finished) { c.boxT = 1e9; c.pilot.st = 'exit'; c.pilot.t = -0.8; c.pilot.vis = true; return; }
       c.pits++; const botch = rnd() < 0.07 ? 3 + rnd() * 5 : 0;
-      c.boxT = 2.3 + rnd() * 2.2 + c.damage * 8 + botch; c.wear = 0; c.damage = 0; c.tyre = this.wet > 0.3 ? 'P' : 'S';
+      c.boxT = 2.6 + rnd() * 1.8 + c.damage * 7 + botch; c.boxT0 = c.boxT; c.wear = 0; c.damage = 0; c.tyre = this.pickTyre();
       this.ev('pit', botch ? `Arrêt raté pour ${c.e.name} !` : `${c.e.name} aux stands`, c);
     } else { c.boxT = 1.2; c.damage = 0; }
   }
@@ -305,7 +312,7 @@ export class Sim {
         const lt = T - c.lapT0; c.last = lt; if (!c.best || lt < c.best) c.best = lt;
         if (!inPit && n > 1 && (!this.fastest || lt < this.fastest.t)) { this.fastest = { t: lt, car: c }; if (n > 2) this.ev('fast', `Meilleur tour : ${c.e.name} ${fmt(lt)}`, c); }
       }
-      c.lapT0 = T; c.laps = n; c.pace = c.pace0 + gauss() * 0.004;
+      c.lapT0 = T; c.laps = n; c.boost = rnd() < 0.3 ? 0.004 + rnd() * 0.004 : 0; c.pace = c.pace0 + gauss() * 0.004 + c.boost;
       if (c.finished) return;
       if (this.flag) { c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; }
       else if (n >= this.o.laps) { this.flag = true; this.phase = 'flag'; this.flagT = T; c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; this.ev('win', `🏁 ${c.e.name} remporte la course !`, c); }
@@ -314,7 +321,7 @@ export class Sim {
         const lt = T - c.lapT0; c.last = lt; if (!c.best || lt < c.best) c.best = lt; c.stint--;
         if (!this.fastest || lt < this.fastest.t) { this.fastest = { t: lt, car: c }; this.ev('fast', `${c.e.name} prend le meilleur temps : ${fmt(lt)}`, c); }
       }
-      c.lapValid = !inPit; c.lapT0 = T; c.laps = n; c.pace = c.pace0 + gauss() * 0.004;
+      c.lapValid = !inPit; c.lapT0 = T; c.laps = n; c.boost = rnd() < 0.3 ? 0.004 + rnd() * 0.004 : 0; c.pace = c.pace0 + gauss() * 0.004 + c.boost;
       if (!inPit && (c.stint <= 0 || this.phase !== 'run' || c.damage > 0.3)) c.wantPit = true;
     }
   }
@@ -343,7 +350,7 @@ export class Sim {
         if (sev > 7) {
           if (this.dbg) this.dbg(a, b, sev, closing, ovL < ovD * 1.5);
           const ch = this.chaos;
-          a.damage += sev * 0.017 * (0.5 + rnd()); b.damage += sev * 0.014 * (0.5 + rnd());
+          const dk = b.v < 3 ? 0.5 : 1; a.damage += sev * 0.017 * dk * (0.5 + rnd()); b.damage += sev * 0.014 * dk * (0.5 + rnd());
           if (this.t - a.hitT > 2.5) { a.hitT = b.hitT = this.t; this.ev('crash', `Accrochage ${a.e.name} / ${b.e.name} !`, a); }
           if (sev > 9) this.emit('debris', b, 6);
           if (a.damage >= 1) this.retire(a, sev); else if (rnd() < 0.15 * ch) this.spinCar(a);

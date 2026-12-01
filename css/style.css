@@ -133,3 +133,6 @@ input[type=range] { accent-color: var(--red); }
 #help { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; white-space: nowrap; }
 #help b { color: var(--gold); text-transform: uppercase; font-style: italic; }
 #help span { color: #d5dae3; }
+
+.trow .ty.cS { background: #e10600; } .trow .ty.cM { background: #ffd200; color: #111; } .trow .ty.cH { background: #f2f2f2; color: #111; } .trow .ty.cP { background: #1e6fff; }
+.tk.vsc { border-left-color: #ffd400; } .tk.green { border-left-color: #1faa4b; }

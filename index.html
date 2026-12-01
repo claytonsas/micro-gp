@@ -25,14 +25,14 @@
     <div class="grp"><button id="bPause" title="Pause (Espace)">⏸</button>
       <button class="sp on" data-sp="1">×1</button><button class="sp" data-sp="2">×2</button><button class="sp" data-sp="4">×4</button><button class="sp" data-sp="8">×8</button></div>
     <div class="grp"><label>Caméra</label>
-      <button class="cam on" data-cam="libre">Libre</button><button class="cam" data-cam="suivi">Suivi</button><button class="cam" data-cam="tv">TV</button><button class="cam" data-cam="chase">Embarquée</button><button class="cam" data-cam="heli">Hélico</button></div>
+      <button class="cam on" data-cam="libre">Libre</button><button class="cam" data-cam="suivi">Suivi</button><button class="cam" data-cam="tv">TV</button><button class="cam" data-cam="chase">Embarquée</button><button class="cam" data-cam="tribune" title="Recliquer pour changer de tribune">Tribune</button><button class="cam" data-cam="heli">Hélico</button></div>
     <div class="grp"><label>☀️</label><input id="rain" type="range" min="0" max="100" value="0"><label>🌧️</label>
       <label class="chk"><input id="autoW" type="checkbox"> auto</label></div>
     <div class="grp"><label>Heure <b id="hourLbl">14h</b></label><input id="hour" type="range" min="5" max="24" step="0.25" value="14"></div>
-    <div class="grp"><button id="bView" title="Vue d'ensemble (V)">⌂ Vue</button><button id="bHelp" title="Aide caméra">?</button></div>
+    <div class="grp"><label>Aller à</label><button class="view" data-v="all" title="Vue d'ensemble (V)">⌂</button><button class="view" data-v="pits">Stands</button><button class="view" data-v="grid">Grille</button><button class="view" data-v="t1">Virage 1</button><button id="bHelp" title="Aide caméra">?</button></div>
     <div class="grp"><button id="bSkip" title="Terminer la session en accéléré">Passer ⏭</button><button id="bMenu">Menu</button></div>
   </div>
-  <div id="help" class="glass hidden"><b>Caméra libre</b><span>Z Q S D ou flèches — se déplacer (Maj = vite)</span><span>A / E — tourner · R / F — zoomer / dézoomer</span><span>Souris : glisser = tourner · clic droit = déplacer · molette = zoom</span><span>Double-clic — aller voir un endroit · clic sur une voiture — la suivre</span><span>V — vue d'ensemble · C — changer de caméra · Espace — pause</span></div>
+  <div id="help" class="glass hidden"><b>Caméra libre</b><span>Z Q S D ou flèches — se déplacer (Maj = vite)</span><span>A / E — tourner · R / F — zoomer / dézoomer</span><span>Souris : glisser = se déplacer · clic droit = tourner · molette = zoom</span><span>Double-clic — aller voir un endroit · clic sur une voiture — la suivre</span><span>V — vue d'ensemble · C — changer de caméra · Espace — pause</span></div>
   <div id="results" class="glass hidden"></div>
 </div>
 
