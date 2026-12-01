@@ -1,5 +1,6 @@
 // Modèles de voitures procéduraux (7 carrosseries, livrées personnalisables)
 import * as THREE from 'three';
+import { carbonTex, grainTex, detail } from './tex.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const CAR_TYPES = [
@@ -30,9 +31,18 @@ const SPEC = {
     wheels: { r: .46, w: .36, fx: 1.5, rx: -1.5, z: .88 }, num: [0.2, 1.625, .9] },
 };
 
-const paintMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.07, roughness: 0.42, metalness: 0.3, side: THREE.DoubleSide });
-const darkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45, side: THREE.DoubleSide });
-const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.15 });
+const paintMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, clearcoat: 1, clearcoatRoughness: 0.04, roughness: 0.34, metalness: 0.4, side: THREE.DoubleSide });
+const darkMat = detail(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.5, clearcoat: 0.7, clearcoatRoughness: 0.15, side: THREE.DoubleSide }), carbonTex(), { scale: 7, amt: 0.9, local: true, far: 1 });
+const wheelMat = detail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.1 }), grainTex(), { scale: 2.2, amt: 0.35, local: true, far: 0.3 });
+const decalMats = {};
+const SPONSORS = ['VELOCE', 'NOVA', 'KRONOS', 'ZEPHYR', 'ORBITAL', 'PULSAR', 'ALTAIR', 'TURBINA', 'MISTRAL', 'VORTEX', 'HELIOS', 'BOREAL'];
+function decalMat(text, col) {
+  const key = text + col; if (decalMats[key]) return decalMats[key];
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
+  g.fillStyle = col; g.font = 'italic 900 44px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 128, 34, 244);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return (decalMats[key] = new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.35, metalness: 0.2, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }));
+}
 export const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6dd });
 export const beamMat = new THREE.MeshBasicMaterial({ color: 0xfff1cc, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
 let beamTex = null;
@@ -151,7 +161,13 @@ export function makeCar(e) {
   const pm = new THREE.Mesh(mergeGeometries(paint), paintMat), dm = new THREE.Mesh(mergeGeometries(dark), darkMat);
   pm.castShadow = dm.castShadow = true; pm.receiveShadow = true; bodyG.add(pm, dm);
   let fwM = null, rwM = null;
-  if (fwG) { fwM = new THREE.Mesh(fwG, paintMat); rwM = new THREE.Mesh(rwG, paintMat); fwM.castShadow = rwM.castShadow = true; bodyG.add(fwM, rwM); }
+  if (fwG) { fwM = new THREE.Mesh(fwG, paintMat); rwM = new THREE.Mesh(rwG, paintMat); fwM.castShadow = rwM.castShadow = true; bodyG.add(fwM, rwM);
+    const lum = c => c.r * 0.3 + c.g * 0.6 + c.b * 0.1, ink = c => (lum(c) > 0.35 ? '#111318' : '#ffffff');
+    const hsh = (((e.team ?? e.num) + 3) * 2654435761) >>> 0, sA = SPONSORS[hsh % 12], sB = SPONSORS[(hsh >>> 5) % 12];
+    for (const sd of [1, -1]) { const pl = new THREE.Mesh(new THREE.PlaneGeometry(1.15, .29), decalMat(sA, ink(c1))); pl.position.set(-.42, .37, sd * .905); if (sd < 0) pl.rotation.y = Math.PI; bodyG.add(pl);
+      const ep = new THREE.Mesh(new THREE.PlaneGeometry(.52, .13), decalMat(sB, ink(c1))); ep.position.set(-2.32, .86, sd * .518); if (sd < 0) ep.rotation.y = Math.PI; rwM.add(ep); }
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(.9, .3).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2), decalMat(sB, ink(c2))); top.position.set(-2.3, 1.023, 0); rwM.add(top);
+    const nose = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .3).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2), decalMat(sA, ink(c2))); nose.position.set(2.62, .157, 0); fwM.add(nose); }
   // feux
   const fx = sp.body[sp.body.length - 1][0], rxx = sp.body[0][0], fw = sp.body[sp.body.length - 2][1] * 0.7, rw = sp.body[1][1] * 0.75;
   const fy = (sp.body[sp.body.length - 1][2] + sp.body[sp.body.length - 1][3]) / 2 + 0.03, ryy = (sp.body[0][2] + sp.body[0][3]) / 2 + 0.05;
@@ -178,18 +194,18 @@ export function makeCar(e) {
   return g;
 }
 
-export function disposeCar(g) { g.userData.tailMat.dispose(); g.userData.numTex.dispose(); g.traverse(o => { if (o.geometry && !Object.values(wheelCache).includes(o.geometry) && !Object.values(capGeoCache).includes(o.geometry)) o.geometry.dispose(); }); }
+export function disposeCar(g) { g.userData.tailMat.dispose(); g.userData.numTex.dispose(); g.traverse(o => { if (o.geometry && !o.geometry.userData.keep && !Object.values(wheelCache).includes(o.geometry) && !Object.values(capGeoCache).includes(o.geometry)) o.geometry.dispose(); }); }
 
 // Pilote à pied
 const suitMatCache = {};
 export function makePilot(e) {
   const g = new THREE.Group(), suit = new THREE.MeshStandardMaterial({ color: e.c1, roughness: 0.7 }), helm = new THREE.MeshStandardMaterial({ color: e.c3, roughness: 0.25, metalness: 0.2 }), dk = new THREE.MeshStandardMaterial({ color: 0x1a1a1e, roughness: 0.8 });
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(.3, .62, .46).translate(0, 1.08, 0), suit);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(.21, .3, 3, 10).scale(.75, 1, 1.05).translate(0, 1.1, 0), suit);
   const head = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 10).translate(0, 1.58, 0), helm), visor = new THREE.Mesh(new THREE.BoxGeometry(.1, .1, .28).translate(.16, 1.6, 0), dk);
   const legs = [], arms = [];
   for (const s of [1, -1]) {
-    const l = new THREE.Mesh(new THREE.BoxGeometry(.2, .78, .19).translate(0, -.39, 0), suit); l.position.set(0, .78, s * .12); legs.push(l);
-    const a = new THREE.Mesh(new THREE.BoxGeometry(.16, .6, .15).translate(0, -.3, 0), suit); a.position.set(0, 1.36, s * .31); arms.push(a);
+    const l = new THREE.Mesh(new THREE.CapsuleGeometry(.095, .6, 3, 8).translate(0, -.39, 0), suit); l.position.set(0, .78, s * .12); legs.push(l);
+    const a = new THREE.Mesh(new THREE.CapsuleGeometry(.07, .46, 3, 8).translate(0, -.3, 0), suit); a.position.set(0, 1.36, s * .31); arms.push(a);
   }
   g.add(torso, head, visor, ...legs, ...arms); g.traverse(o => { if (o.isMesh) o.castShadow = true; });
   g.userData = { legs, arms }; return g;

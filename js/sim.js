@@ -9,6 +9,7 @@ function gauss() { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u 
 const TYG = { S: 1.016, M: 1, H: 0.987 }, TYW = { S: 1.6, M: 1, H: 0.62 };
 const LEN = { f1: 4.75, gt: 4.5, proto: 4.95, stock: 5.05, rally: 4.05, retro: 4.35, pickup: 5.05 };
 export const POINTS = [25, 20, 16, 13, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+const PARC = [-22, -28.8, -15.2]; // parc fermé : les trois premiers se garent sous le podium
 export const PODIUM_R = [-22, -25.2, -18.8], PODIUM_H = [1.0, 0.7, 0.5];
 
 export class Sim {
@@ -314,8 +315,8 @@ export class Sim {
       }
       c.lapT0 = T; c.laps = n; c.boost = rnd() < 0.3 ? 0.004 + rnd() * 0.004 : 0; c.pace = c.pace0 + gauss() * 0.004 + c.boost;
       if (c.finished) return;
-      if (this.flag) { c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; }
-      else if (n >= this.o.laps) { this.flag = true; this.phase = 'flag'; this.flagT = T; c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; this.ev('win', `🏁 ${c.e.name} remporte la course !`, c); }
+      if (this.flag) { c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; if (c.rank <= 3) c.stopS = PARC[c.rank - 1]; }
+      else if (n >= this.o.laps) { this.flag = true; this.phase = 'flag'; this.flagT = T; c.finished = true; c.finT = T; c.rank = ++this.finCount; c.wantPit = true; c.stopS = PARC[0]; this.ev('win', `🏁 ${c.e.name} remporte la course !`, c); }
     } else {
       if (c.lapValid && !inPit) {
         const lt = T - c.lapT0; c.last = lt; if (!c.best || lt < c.best) c.best = lt; c.stint--;

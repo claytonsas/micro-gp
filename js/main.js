@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { TRACKS, buildTrack, trackPos, minimapPath } from './tracks.js';
 import { Sim, fmt, POINTS } from './sim.js';
 import { makeCar, makePilot, disposeCar, CAR_TYPES, LIVERIES, headMat, beamMat, ringMats, TYRE_COL } from './cars.js';
@@ -29,6 +29,7 @@ function defaults() {
 let S; try { S = JSON.parse(localStorage.getItem('microgp-v1')); } catch (e) { }
 if (!S || S.v !== 1 || !S.entries || S.entries.length !== 40) S = defaults();
 if (!S.settings.cat) S.settings.cat = 'f1';
+if (!S.settings.decor) S.settings.decor = 'ciel';
 const save = () => { try { localStorage.setItem('microgp-v1', JSON.stringify(S)); } catch (e) { } };
 
 // ---------- rendu ----------
@@ -39,15 +40,58 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14161c);
 const camera = new THREE.PerspectiveCamera(38, 1, 1, 6000); camera.position.set(-60, 300, 470);
 const controls = new OrbitControls(camera, canvas); controls.target.set(0, 0, 15); controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxPolarAngle = 1.52; controls.minDistance = 5; controls.maxDistance = 1500; controls.zoomToCursor = true; controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }; controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE }; controls.panSpeed = 1.3; controls.zoomSpeed = 1.4; controls.screenSpacePanning = false;
-const pmrem = new THREE.PMREMGenerator(renderer); scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const pmrem = new THREE.PMREMGenerator(renderer);
+// ciel procédural pour les reflets (zénith bleu, horizon clair, sol sombre, soleil, nuages)
+function skyEnv() {
+  const s = new THREE.Scene(), g = new THREE.SphereGeometry(60, 48, 24), p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(), zen = new THREE.Color(0.16, 0.36, 0.85), hor = new THREE.Color(0.95, 1.0, 1.08), gnd = new THREE.Color(0.13, 0.14, 0.12);
+  for (let i = 0; i < p.count; i++) { const t = p.getY(i) / 60; if (t >= 0) c.copy(hor).lerp(zen, Math.pow(t, 0.45)); else c.copy(hor).multiplyScalar(0.5).lerp(gnd, Math.min(1, -t * 5)); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); s.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const sm = new THREE.Mesh(new THREE.SphereGeometry(3.2, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(60, 54, 44) })); sm.position.set(-26, 40, 22); s.add(sm);
+  const cm = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.5, 1.55) });
+  for (let i = 0; i < 14; i++) { const a = i * 2.4, e = 0.25 + (i % 5) * 0.11, b = new THREE.Mesh(new THREE.SphereGeometry(4 + (i % 3) * 2.5, 10, 8), cm); b.scale.set(2.2, 0.5, 1.2); b.position.set(Math.cos(a) * Math.cos(e) * 52, Math.sin(e) * 52, Math.sin(a) * Math.cos(e) * 52); b.lookAt(0, 0, 0); s.add(b); }
+  const t = pmrem.fromScene(s, 0.015).texture; g.dispose(); return t;
+}
+const envTex = skyEnv(); scene.environment = envTex;
 const sun = new THREE.DirectionalLight(0xfff2dd, 3); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096);
 Object.assign(sun.shadow.camera, { left: -330, right: 330, top: 330, bottom: -330, near: 50, far: 1100 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.5; scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x5a5040, 0.8); scene.add(hemi);
 const flood = new THREE.DirectionalLight(0xdfe8ff, 0); flood.position.set(40, 300, 80); scene.add(flood);
-buildRoom(scene);
+const room = buildRoom(scene);
+// ciel réel : dôme (dégradé, soleil, nuages, étoiles) + brume d'horizon
+const skyU = { uTop: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunC: { value: new THREE.Color() }, uCloud: { value: 0 }, uNight: { value: 0 }, uT: { value: 0 } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(4500, 48, 24), new THREE.ShaderMaterial({ uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 uTop, uHor, uSun, uSunC; uniform float uCloud, uNight, uT; varying vec3 vD;
+    float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+    float fb(vec2 p){ return n2(p) * .5 + n2(p * 2.1) * .27 + n2(p * 4.3) * .15 + n2(p * 8.7) * .08; }
+    void main(){ vec3 d = normalize(vD); float y = max(d.y, 0.0);
+      vec3 c = mix(uHor, uTop, pow(y, 0.42)); if (d.y < 0.0) c = uHor * (1.0 + d.y * 1.5);
+      float sd = max(dot(d, uSun), 0.0); c += uSunC * (pow(sd, 900.0) * 14.0 + pow(sd, 40.0) * 0.35 + pow(sd, 6.0) * 0.12);
+      if (d.y > 0.01) { vec2 q = d.xz / (d.y + 0.12) * 1.6 + vec2(uT * 0.004, 0.0); float cl = smoothstep(0.62 - uCloud * 0.45, 0.9 - uCloud * 0.35, fb(q)) * smoothstep(0.01, 0.16, d.y);
+        vec3 cc = mix(uHor * 1.15 + uSunC * 0.25, uHor * 0.45, uCloud * 0.8); c = mix(c, cc, cl * (0.75 + uCloud * 0.25));
+        vec3 g = floor(d * 220.0); float st = step(0.9975, h2(g.xy + g.z * 7.3)); c += st * uNight * (1.0 - cl) * 1.2; }
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }` }));
+sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+const fog = new THREE.Fog(0xbfd4ea, 420, 3200);
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
-composer.addPass(new RenderPass(scene, camera)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.25, 0.5, 1.0); composer.addPass(bloom); composer.addPass(new OutputPass());
-function resize() { const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight); renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); particles.mat.uniforms.uScale.value = h * 0.5 / Math.tan(camera.fov * Math.PI / 360); }
+composer.addPass(new RenderPass(scene, camera)); const bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.25, 0.5, 1.0); composer.addPass(bloom);
+// étalonnage : netteté, contraste, saturation, vignettage
+const grade = new ShaderPass({ uniforms: { tDiffuse: { value: null }, uPx: { value: new THREE.Vector2(1, 1) }, uSharp: { value: 0.35 }, uSat: { value: 1.12 }, uCon: { value: 1.06 }, uVig: { value: 0.32 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uPx; uniform float uSharp, uSat, uCon, uVig; varying vec2 vUv;
+    void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec3 n = texture2D(tDiffuse, vUv + vec2(uPx.x, 0.)).rgb + texture2D(tDiffuse, vUv - vec2(uPx.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., uPx.y)).rgb + texture2D(tDiffuse, vUv - vec2(0., uPx.y)).rgb;
+      c = max(vec3(0.), c + clamp(c - n * 0.25, -0.25, 0.25) * uSharp);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, uSat);
+      c = pow(c / 0.18, vec3(uCon)) * 0.18;
+      vec2 q = vUv - 0.5; c *= 1.0 - uVig * smoothstep(0.25, 0.95, dot(q, q) * 2.2);
+      gl_FragColor = vec4(c, 1.0); }` });
+composer.addPass(grade); composer.addPass(new OutputPass());
+function resize() { const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight); renderer.setSize(w, h, false); composer.setSize(w, h); grade.uniforms.uPx.value.set(1 / (w * renderer.getPixelRatio()), 1 / (h * renderer.getPixelRatio())); camera.aspect = w / h; camera.updateProjectionMatrix(); particles.mat.uniforms.uScale.value = h * 0.5 / Math.tan(camera.fov * Math.PI / 360); }
 const particles = new Particles(6000), rain = new Rain(), clouds = new Clouds(), heli = new Heli(), balloons = makeBalloons();
 scene.add(particles.obj, rain.obj, clouds.group, heli.group, balloons.group);
 const debris = []; { const g0 = new THREE.BoxGeometry(1.3, 0.06, 0.45), g1 = new THREE.CylinderGeometry(0.36, 0.36, 0.36, 16).rotateX(Math.PI / 2);
@@ -74,7 +118,7 @@ const P = {}, V3 = new THREE.Vector3(), V3b = new THREE.Vector3();
 function setup(type, isDemo) {
   const ti = S.sel; tr = getTrack(ti); entries = S.entries.slice(0, S.settings.count).map(e => (S.settings.cat === 'f1' ? { ...e, type: 'f1' } : e));
   const key = ti + '|' + entries.map(e => e.c1 + e.c2 + e.name + e.num).join('');
-  if (key !== worldKey) { if (world) { scene.remove(world.group); world.dispose(); } world = buildWorld(tr, entries); scene.add(world.group); worldKey = key; }
+  if (key !== worldKey) { if (world) { scene.remove(world.group); world.dispose(); } world = buildWorld(tr, entries); world.asphaltMat.envMap = envTex; scene.add(world.group); worldKey = key; }
   for (const g of carViews) { scene.remove(g); disposeCar(g); } for (const g of pilotViews) scene.remove(g);
   if (people) { scene.remove(people.group); people.dispose(); }
   sessType = type; demo = isDemo;
@@ -90,6 +134,7 @@ function setup(type, isDemo) {
 }
 
 // ---------- météo / lumière ----------
+const V3c = new THREE.Color(), V3d = new THREE.Color(); let camFar = 0;
 const cDay = new THREE.Color(0xfff2dd), cDusk = new THREE.Color(0xff9455), cNight = new THREE.Color(0x8fa8ff), skyD = new THREE.Color(0xcfe4ff), skyN = new THREE.Color(0x1a2440), skyG = new THREE.Color(0x8a909a), bgD = new THREE.Color(0x1d2129), bgN = new THREE.Color(0x07080c);
 function updateEnv(dtSim, dt) {
   if (env.auto && mode === 'session') { env.autoT -= dtSim; if (env.autoT <= 0) { env.autoT = 35 + Math.random() * 60; const r = Math.random(); env.rainT = r < 0.5 ? 0 : r < 0.75 ? 0.35 + Math.random() * 0.2 : 0.7 + Math.random() * 0.3; $('#rain').value = env.rainT * 100; } }
@@ -97,13 +142,24 @@ function updateEnv(dtSim, dt) {
   env.cloud += (cT - env.cloud) * Math.min(1, (dtSim + dt) * 0.25); env.rain += ((env.cloud > 0.5 || env.rainT < env.rain ? env.rainT : 0) - env.rain) * Math.min(1, (dtSim + dt) * 0.3);
   if (sim) { if (env.rain > sim.wet) sim.wet += (env.rain - sim.wet) * Math.min(1, dtSim / 10); else sim.wet = Math.max(env.rain, sim.wet - dtSim / 40); }
   const h = env.hour, a = Math.PI * (h - 5.5) / 15.5, elev = h > 5.5 && h < 21 ? Math.sin(a) : -0.2, day = env.day = clamp(elev * 1.7 + 0.08, 0, 1), night = 1 - day, cl = env.cloud;
-  sun.position.set(-Math.cos(a) * 380, Math.max(elev, 0.16) * 420 + 30, 160 + Math.sin(a) * 60);
+  // ombres : le cadre suit la caméra et se resserre quand on zoome (ombres nettes de près)
+  { const tg = controls.target, dist = camera.position.distanceTo(tg), R = clamp(dist * 0.75, 45, 330), tx = R > 300 ? 0 : clamp(tg.x, -270, 270), tz = R > 300 ? 0 : clamp(tg.z, -168, 168), sc = sun.shadow.camera;
+    if (Math.abs(sc.right - R) > R * 0.12) { sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.updateProjectionMatrix(); sun.shadow.normalBias = 0.06 + R * 0.0014; }
+    const st = sc.right / 2048 * 8; sun.target.position.set(Math.round(tx / st) * st, 0, Math.round(tz / st) * st);
+    sun.position.set(sun.target.position.x - Math.cos(a) * 380, Math.max(elev, 0.16) * 420 + 30, sun.target.position.z + 160 + Math.sin(a) * 60); }
   sun.color.copy(day > 0.05 ? cDusk : cNight).lerp(day > 0.05 ? cDay : cNight, sst(0.15, 0.6, elev)); sun.intensity = 2.3 * day * (1 - 0.7 * cl) + 0.18 * night;
   hemi.color.copy(skyN).lerp(skyD, day).lerp(skyG, cl * 0.6 * day); hemi.intensity = 0.16 + 0.42 * day * (1 - 0.35 * cl); flood.intensity = night * 1.1;
-  scene.environmentIntensity = 0.18 + 0.37 * day * (1 - 0.45 * cl); scene.background.copy(bgN).lerp(bgD, day);
+  scene.environmentIntensity = 0.25 + 0.6 * day * (1 - 0.45 * cl); scene.background.copy(bgN).lerp(bgD, day);
+  { const real = S.settings.decor !== 'salon'; room.visible = !real; sky.visible = real; if (world) world.outer.visible = real; scene.fog = real ? fog : null; camera.far = real ? 9000 : 6000;
+    const dusk = sst(0.45, 0.0, elev) * day;
+    skyU.uTop.value.setRGB(0.008, 0.012, 0.035).lerp(V3c.setRGB(0.1, 0.27, 0.72), day).lerp(V3d.setRGB(0.3, 0.33, 0.38), cl * 0.85 * day);
+    skyU.uHor.value.setRGB(0.02, 0.03, 0.06).lerp(V3c.setRGB(0.6, 0.76, 0.95), day).lerp(V3d.setRGB(1.0, 0.5, 0.24), dusk * 0.7).lerp(V3d.setRGB(0.5, 0.53, 0.58).multiplyScalar(0.25 + 0.75 * day), cl * 0.85);
+    skyU.uSun.value.copy(sun.position).sub(sun.target.position).normalize(); skyU.uSunC.value.copy(sun.color).multiplyScalar((day > 0.05 ? 1 : 0.25) * (1 - 0.8 * cl));
+    skyU.uCloud.value = cl; skyU.uNight.value = night; skyU.uT.value = T; fog.color.copy(skyU.uHor.value); fog.near = lerp(420, 160, env.rain); fog.far = lerp(3200, 1100, env.rain);
+    if (camera.far !== camFar) { camFar = camera.far; camera.updateProjectionMatrix(); } }
   if (world) {
     world.lampMat.color.setScalar(0.3 + night * 2.4); if (world.winMat) world.winMat.emissiveIntensity = night * 1.6;
-    const wet = sim ? sim.wet : 0, m = world.asphaltMat; m.roughness = lerp(0.88, 0.08, wet); m.color.setScalar(lerp(1, 0.45, wet)); m.envMapIntensity = lerp(0.5, 1.8, wet); m.metalness = wet * 0.25;
+    const wet = sim ? sim.wet : 0, m = world.asphaltMat; m.roughness = lerp(0.88, 0.08, wet); m.color.setScalar(lerp(1, 0.45, wet)); m.envMapIntensity = scene.environmentIntensity * lerp(1, 2.6, wet); m.metalness = wet * 0.25; m.userData.detail.uDR.value = lerp(0.2, 0.5, wet);
   }
   headMat.color.setScalar(0.6 + night * 2.2); beamMat.opacity = night * 0.42;
   rain.update(T, env.rain); clouds.update(dt, env.cloud, env.rain, day);
@@ -307,11 +363,13 @@ function renderTab(t) {
     const fm = { count: v => v, laps: v => v, practice: v => (v / 60).toFixed(1) + ' min', quali: v => (v / 60).toFixed(1) + ' min', chaos: v => Math.round(v * 100) + ' %' };
     el.innerHTML = `<div class="panel glass"><h2>Réglages</h2>${row('count', 'Nombre de voitures', 2, 40, 1, fm.count)}${row('laps', 'Tours de course', 2, 30, 1, fm.laps)}${row('practice', 'Durée des essais libres', 30, 600, 30, fm.practice)}${row('quali', 'Durée des qualifications', 60, 600, 30, fm.quali)}${row('chaos', 'Fréquence des accidents', 0, 3, 0.1, fm.chaos)}
       <div class="set"><label>Plateau</label><select id="sC"><option value="f1">Formule 1 (toutes)</option><option value="mixte">Mixte (modèle de chaque écurie)</option></select><b></b></div>
+      <div class="set"><label>Décor</label><select id="sD"><option value="ciel">Ciel réel (horizon, campagne)</option><option value="salon">Maquette sur la table basse</option></select><b></b></div>
       <div class="set"><label>Météo du week-end</label><select id="sW"><option value="sec">Sec</option><option value="variable">Variable (aléatoire)</option><option value="pluie">Pluie</option></select><b></b></div>
       <div class="set"><label>Halo lumineux (bloom)</label><input type="checkbox" id="sB" ${s.bloom ? 'checked' : ''} style="justify-self:start"><b></b></div>
       <div class="set"><label>Ombres</label><input type="checkbox" id="sS" ${s.shadows ? 'checked' : ''} style="justify-self:start"><b></b></div>
       <p class="hint">Pendant une session : molette pour zoomer jusqu'aux pilotes, clic sur une voiture pour la suivre, Espace = pause, touches 1-4 = vitesse du temps.</p></div>`;
     $('#sC').value = s.cat; $('#sC').onchange = e => { s.cat = e.target.value; save(); setup('practice', true); };
+    $('#sD').value = s.decor; $('#sD').onchange = e => { s.decor = e.target.value; save(); };
     $('#sW').value = s.weather; $('#sW').onchange = e => { s.weather = e.target.value; save(); };
     $('#sB').onchange = e => { s.bloom = e.target.checked; save(); }; $('#sS').onchange = e => { s.shadows = e.target.checked; sun.castShadow = s.shadows; save(); };
     $$('.set input[type=range]').forEach(inp => inp.oninput = () => { const k = inp.dataset.k; s[k] = +inp.value; $('#v_' + k).textContent = fm[k](s[k]); save(); if (k === 'count') { clearTimeout(renderTab._t); renderTab._t = setTimeout(() => { if (mode === 'menu') setup('practice', true); }, 500); } });
