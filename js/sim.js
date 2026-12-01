@@ -6,6 +6,7 @@ const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 const rnd = Math.random;
 function gauss() { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) * 1.73; }
 
+const LEN = { f1: 4.75, gt: 4.5, proto: 4.95, stock: 5.05, rally: 4.05, retro: 4.35, pickup: 5.05 };
 export const POINTS = [25, 20, 16, 13, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 export const PODIUM_R = [-22, -25.2, -18.8], PODIUM_H = [1.0, 0.7, 0.5];
 
@@ -26,24 +27,24 @@ export class Sim {
       });
     } else {
       this.phase = 'run'; this.clock = o.duration;
-      for (const c of this.cars) { this.toGarage(c); c.departT = 1 + rnd() * Math.min(45, o.duration * 0.3); }
+      for (const c of this.cars) { this.toGarage(c); c.departT = 1 + rnd() * Math.min(25, o.duration * 0.15); }
     }
     this.order = this.cars.slice(); this.updOrder();
   }
 
   mkCar(e, i) {
-    const pace0 = 1 + (e.base || 0) + gauss() * 0.006 + Math.min(e.points || 0, 200) * 0.00006;
+    const pace0 = 1 + gauss() * 0.006 + Math.min(e.points || 0, 200) * 0.00005;
     return { i, e, team: e.team, pace0, pace: pace0, dist: 0, s: 0, d: 0, v: 0, yaw: 0, spin: 0, spinRate: 0, spinT: 0, slide: 0, state: 'garage', surf: 0,
       lapT0: 0, lapValid: false, last: 0, best: 0, laps: 0, finished: false, finT: 0, rank: 0, pos: i + 1, gridPos: 0,
       damage: 0, wear: 0, tyre: this.wet > 0.3 ? 'P' : 'S', wantPit: false, pits: 0, boxT: 0, pitChk: -1,
       err: 1, errT: 0, aggr: 0.75 + rnd() * 0.5, passSide: 0, passO: null, passT: 0, steer: 0, ax: 0, brake: false, draft: false,
-      anim: null, departT: 0, stint: 0, outT: 0, removed: false, hitT: -9, react: 0, d0: 0,
+      len: LEN[e.type] || 4.6, hop: 0, hopV: 0, rollA: 0, rollV: 0, wob: 0, anim: null, departT: 0, stint: 0, outT: 0, removed: false, hitT: -9, react: 0, d0: 0,
       boxS: PIT.box0 + PIT.boxStep * e.team, stopS: PIT.box0 + PIT.boxStep * e.team + (e.slot ? -2.3 : 2.05), gs: PIT.box0 + PIT.boxStep * e.team + (e.slot ? 2.1 : -2.1),
       pilot: { vis: false, r: 0, d: 0, y: 0, walk: 0, st: 'in', t: 0, face: 0, wp: null } };
   }
   rel(c) { return c.s > this.L / 2 ? c.s - this.L : c.s; }
   setRel(c, r) { const lap = Math.floor(c.dist / this.L); let nd = lap * this.L + r; if (r < 0) nd += this.L; if (nd - c.dist > this.L / 2) nd -= this.L; if (c.dist - nd > this.L / 2) nd += this.L; c.dist = nd; c.s = ((nd % this.L) + this.L) % this.L; }
-  toGarage(c) { c.state = 'garage'; c.v = 0; this.setRel(c, c.gs); c.d = PIT.garD; c.yaw = -Math.PI / 2; c.spin = 0; c.slide = 0; c.pilot.st = 'out'; c.pilot.vis = true; }
+  toGarage(c) { c.state = 'garage'; c.v = 0; this.setRel(c, c.gs); c.d = PIT.garD; c.yaw = -Math.PI / 2; c.spin = 0; c.slide = 0; c.rollA = 0; c.hop = 0; c.pilot.st = 'out'; c.pilot.vis = true; }
   rel0(dist) { const s = ((dist % this.L) + this.L) % this.L; return s > this.L / 2 ? s - this.L : s; }
   ev(type, text, car) { this.events.push({ type, text, car, t: this.t }); if (this.events.length > 60) this.events.shift(); }
   emit(t, c, n = 1, x = 0) { if (this.fx.length < 200) this.fx.push({ t, s: c.s, d: c.d, n, x }); }
@@ -78,6 +79,17 @@ export class Sim {
     if (++this._oc % 12 === 0) this.updOrder();
   }
 
+  garageOut(c) { // sort du box en marche avant puis braque dans la voie des stands
+    const R = 6.5, s1 = PIT.garD - PIT.laneD - R, len = s1 + Math.PI * R / 2, HP = Math.PI / 2;
+    return { t: 0, dur: 4.2, len, fn: u => { const p = u * len; if (p < s1) return [c.gs, PIT.garD - p, -HP]; const a = (p - s1) / R; return [c.gs + R - R * Math.cos(a), PIT.laneD + R - R * Math.sin(a), -HP + a]; },
+      done: () => { c.state = 'pitout'; c.v = 8; c.yaw = 0; } };
+  }
+  garageIn(c) { // avance devant son box puis recule en braquant dans le garage
+    const R = PIT.garD - PIT.boxD, x1 = c.gs + R, l1 = Math.abs(x1 - c.stopS), l2 = Math.PI * R / 2, len = l1 + l2, HP = Math.PI / 2;
+    const an = { t: 0, dur: 5.5, len, rev: false, fn: u => { const p = u * len; if (p < l1) { an.rev = x1 < c.stopS; return [c.stopS + (x1 - c.stopS) * (p / l1), PIT.boxD, 0]; } an.rev = true; const a = HP - (p - l1) / R; return [c.gs + R - R * Math.cos(a), PIT.garD - R * Math.sin(a), -HP + a]; },
+      done: () => { c.state = 'garage'; c.yaw = -HP; c.v = 0; c.steer = 0; c.pilot.st = 'exit'; c.pilot.t = 0; c.pilot.vis = true; c.departT = this.t + 8 + rnd() * 22; } };
+    return an;
+  }
   laneClear(c, wide) {
     for (const o of this.act) { if (o === c || (o.state !== 'pitin' && o.state !== 'pitout')) continue; const r = this.rel(o); if (r > c.boxS - (wide ? 85 : 30) && r < c.boxS + 25) return false; }
     for (const o of this.cars) if (o !== c && o.anim && Math.abs(o.boxS - c.boxS) < 20) return false;
@@ -87,8 +99,8 @@ export class Sim {
   updCar(c, dt) {
     const T = this.t;
     if (c.anim) {
-      const a = c.anim; a.t += dt; const u = smooth(a.t / a.dur);
-      this.setRel(c, lerp(a.r0, a.r1, u)); c.d = lerp(a.d0, a.d1, u); c.yaw = lerp(a.y0, a.y1, u);
+      const a = c.anim; a.t += dt; const u = smooth(a.t / a.dur), q = a.fn(u), py = c.yaw;
+      this.setRel(c, q[0]); c.d = q[1]; c.yaw = q[2]; c.v = a.len / a.dur * 6 * u * (1 - u) * (a.rev ? -1 : 1) * (q[3] || 1); c.steer += (clamp((c.yaw - py) / Math.max(dt, 1e-3) * 0.9 * (a.rev ? -1 : 1), -0.5, 0.5) - c.steer) * Math.min(1, 8 * dt);
       if (a.t >= a.dur) { c.anim = null; a.done(); }
       return;
     }
@@ -99,7 +111,7 @@ export class Sim {
           if (p.st === 'out' && T >= c.departT - 2.2) { p.st = 'board'; p.t = 0; }
           if (p.st === 'in' && T >= c.departT && this.laneClear(c, true)) {
             c.tyre = this.wet > 0.3 ? 'P' : 'S'; c.wear = 0; c.stint = 2 + ((rnd() * 3) | 0); c.wantPit = false; c.lapValid = false;
-            c.anim = { t: 0, dur: 2.8, r0: c.gs, r1: c.boxS + 8, d0: PIT.garD, d1: PIT.laneD, y0: -Math.PI / 2, y1: 0, done: () => { c.state = 'pitout'; c.v = 9; c.yaw = 0; } };
+            c.anim = this.garageOut(c);
           }
         }
         break;
@@ -110,15 +122,16 @@ export class Sim {
         c.v = 0; c.boxT -= dt;
         if (this.type === 'race') { if (!c.finished && c.boxT <= 0 && this.laneClear(c)) c.state = 'pitout'; }
         else if (c.boxT <= 0) {
-          c.anim = { t: 0, dur: 3.2, r0: c.stopS, r1: c.gs, d0: PIT.boxD, d1: PIT.garD, y0: 0, y1: -Math.PI / 2, done: () => {
-            c.state = 'garage'; c.yaw = -Math.PI / 2; c.pilot.st = 'exit'; c.pilot.t = 0; c.pilot.vis = true; c.departT = this.t + 8 + rnd() * 22; } };
+          c.anim = this.garageIn(c);
           c.state = 'garage';
         }
         break;
       }
-      case 'spin': this.updSpin(c, dt); break;
+      case 'spin': this.updSpin(c, dt); if (c.v > 5 && rnd() < dt * 40) this.emit('skid', c, 1, c.yaw + c.spin); break;
       case 'out': {
-        c.outT += dt; c.v = Math.max(0, c.v - 18 * dt); c.spin += c.spinRate * dt; c.spinRate *= Math.exp(-2.5 * dt);
+        c.outT += dt; c.v = Math.max(0, c.v - (c.hop > 0 ? 6 : 18) * dt);
+        if (c.hop > 0) { c.hopV -= 20 * dt; c.hop += c.hopV * dt; c.rollA += c.rollV * dt; if (c.hop <= 0) { c.hop = 0; c.rollA = Math.round(c.rollA / Math.PI) * Math.PI; if (Math.abs(c.hopV) > 5 && c.v > 6) { c.hopV = -c.hopV * 0.35; c.hop = 0.01; this.emit('spark', c, 8); this.emit('debris', c, 5); } else { c.hopV = 0; c.rollV = 0; } } }
+        else if (c.v > 5 && rnd() < dt * 40) this.emit('skid', c, 1, c.yaw + c.spin); c.spin += c.spinRate * dt; c.spinRate *= Math.exp(-2.5 * dt);
         if (c.v > 0.1) { this.advance(c, c.v * dt); c.d += c.slide * dt; c.slide *= Math.exp(-2 * dt); this.barrier(c, true); }
         if (c.outT > 2.5 && c.pilot.st === 'in') { c.pilot.st = 'exit'; c.pilot.t = 0; c.pilot.vis = true; }
         if (c.outT > 15 && !c.removed) { c.removed = true; c.pilot.vis = false; c.pilot.st = 'gone'; }
@@ -141,7 +154,7 @@ export class Sim {
     const gripF = c.pace * c.pace * tyreG * (1 - 0.22 * c.wear) * (1 - 0.25 * dmg) * (off ? 0.55 : 1);
     const grip = 24 * gripF, brakeA = 27 * Math.min(1, gripF + 0.1);
     let top = 78 * c.pace * (1 - 0.22 * dmg) * (c.tyre === 'P' ? 0.985 : 1) * (c.draft ? 1.05 : 1);
-    c.spin -= c.spin * Math.min(1, 4 * dt);
+    c.spin -= c.spin * Math.min(1, 4 * dt); c.wob *= Math.exp(-3 * dt);
     // erreurs de pilotage
     c.errT -= dt;
     if (c.errT <= 0) { c.err = 1; if (onTrack && rnd() < dt * 0.0032 * this.chaos * c.aggr * (1 + 2.2 * wet)) { c.err = 1.1 + rnd() * 0.24; c.errT = 0.9 + rnd(); } }
@@ -213,6 +226,7 @@ export class Sim {
         const ex = aReq - grip; c.slide -= (k >= 0 ? 1 : -1) * ex * 0.75 * dt; c.v -= Math.min(6, ex * 0.4) * dt;
         if (ex > grip * 0.3 && rnd() < dt * 2.2) { this.spinCar(c); return; }
         if (c.v > 20 && rnd() < dt * 12) this.emit('smoke', c, 1);
+        if (c.v > 12 && rnd() < dt * 30) this.emit('skid', c, 1, c.yaw);
       } else c.slide *= Math.exp(-3.5 * dt);
       const e = dT - c.d, latV = clamp(e * 1.7, -5, 5) * Math.min(1, c.v / 7);
       const yawDes = clamp(latV / Math.max(c.v, 7), -0.4, 0.4);
@@ -246,7 +260,7 @@ export class Sim {
     if (wreck) return;
     if (sev > 1.5) this.emit('spark', c, Math.min(12, sev * 1.5) | 0);
     if (sev > 3) { c.damage += sev * 0.035 * (0.6 + rnd()); if (this.t - c.hitT > 3) { c.hitT = this.t; this.ev('crash', `${c.e.name} tape le rail !`, c); } }
-    if (c.damage >= 1 || sev > 11) this.retire(c);
+    if (c.damage >= 1 || sev > 11) this.retire(c, sev);
     else if (sev > 6 && c.state !== 'spin') this.spinCar(c);
   }
   spinCar(c) {
@@ -254,8 +268,9 @@ export class Sim {
     c.state = 'spin'; c.spinRate = (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 4); c.spinT = 0; c.passO = null;
     if (this.t - c.hitT > 3) this.ev('spin', `Tête-à-queue pour ${c.e.name}`, c);
   }
-  retire(c) {
+  retire(c, sev = 8) {
     if (c.state === 'out') return;
+    if (c.v > 12 && (sev > 12 || rnd() < 0.45)) { c.hopV = 4 + rnd() * 4.5; c.hop = 0.01; c.rollV = (rnd() < 0.5 ? -1 : 1) * (5 + rnd() * 6); }
     c.state = 'out'; c.outT = 0; c.damage = 1; c.spinRate = (rnd() - 0.5) * 8; c.finT = this.t; c.passO = null;
     this.emit('debris', c, 14); this.ev('out', this.type === 'race' ? `ABANDON : ${c.e.name} est hors course` : `${c.e.name} détruit sa voiture`, c);
   }
@@ -309,18 +324,18 @@ export class Sim {
     for (let p = 0; p < m; p++) {
       const a = act[p];
       for (let q = 1; q <= 3 && q < m; q++) {
-        const b = act[(p + q) % m]; let gap = b.s - a.s; if (gap < 0) gap += L; if (gap > 4.5) break;
+        const b = act[(p + q) % m]; let gap = b.s - a.s; if (gap < 0) gap += L; if (gap > 5.1) break; const LL = (a.len + b.len) / 2; if (gap > LL) continue;
         const lat = b.d - a.d, al = Math.abs(lat); if (al > 1.95) continue;
         if (a.v < 0.1 && b.v < 0.1) continue;
         if (a.state === 'box' || b.state === 'box') continue;
         const soft = a.state.startsWith('pit') && b.state.startsWith('pit');
-        const ovL = 4.5 - gap, ovD = 1.95 - al, closing = a.v - b.v; let sev;
+        const ovL = LL - gap, ovD = 1.95 - al, closing = a.v - b.v; let sev;
         if (ovL < ovD * 1.5) {
           a.dist -= ovL; a.s = ((a.dist % L) + L) % L;
-          if (closing > 0) { a.v = Math.max(0, b.v - 0.5); b.v += closing * 0.35; }
+          if (closing > 0) { a.v = Math.max(0, b.v - 0.5); b.v += closing * 0.35; if (closing > 1.5) { const j = (lat >= 0 ? 1 : -1) * Math.min(0.22, closing * 0.02); b.yaw += j; b.slide += j * 9; a.wob = Math.min(1, a.wob + closing * 0.08); b.wob = Math.min(1, b.wob + closing * 0.08); } }
           sev = Math.max(0, closing);
         } else {
-          const sg = lat >= 0 ? 1 : -1; a.d -= sg * ovD * 0.5; b.d += sg * ovD * 0.5; a.slide -= sg * 1.3; b.slide += sg * 1.3;
+          const sg = lat >= 0 ? 1 : -1; a.d -= sg * ovD * 0.5; b.d += sg * ovD * 0.5; a.slide -= sg * 1.3; b.slide += sg * 1.3; a.yaw -= sg * 0.05; b.yaw += sg * 0.05; a.wob = Math.min(1, a.wob + 0.35); b.wob = Math.min(1, b.wob + 0.35);
           sev = 1.5 + Math.abs(closing) * 0.25 + Math.abs(a.slide - b.slide) * 0.2;
         }
         if (soft) continue;
@@ -330,8 +345,9 @@ export class Sim {
           const ch = this.chaos;
           a.damage += sev * 0.017 * (0.5 + rnd()); b.damage += sev * 0.014 * (0.5 + rnd());
           if (this.t - a.hitT > 2.5) { a.hitT = b.hitT = this.t; this.ev('crash', `Accrochage ${a.e.name} / ${b.e.name} !`, a); }
-          if (a.damage >= 1) this.retire(a); else if (rnd() < 0.15 * ch) this.spinCar(a);
-          if (b.damage >= 1) this.retire(b); else if (rnd() < 0.25 * ch) { this.spinCar(b); b.slide += (rnd() - 0.5) * 6; }
+          if (sev > 9) this.emit('debris', b, 6);
+          if (a.damage >= 1) this.retire(a, sev); else if (rnd() < 0.15 * ch) this.spinCar(a);
+          if (b.damage >= 1) this.retire(b, sev); else if (rnd() < 0.25 * ch) { this.spinCar(b); b.slide += (rnd() - 0.5) * 6; }
         } else if (sev > 3.5 && rnd() < 0.03 * this.chaos) this.spinCar(rnd() < 0.5 ? a : b);
       }
     }

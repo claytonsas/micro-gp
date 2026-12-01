@@ -127,6 +127,9 @@ export function makeCar(e) {
   } else if (t === 'pickup') {
     dark.push(box(1.85, .12, 1.62, -1.5, 1.04, 0, carbon), box(.1, .6, 1.7, -.62, 1.34, 0, carbon), box(.16, .34, 1.8, 2.52, .6, 0, silver), box(.16, .2, 1.8, -2.52, .5, 0, silver));
   }
+  if (sp.cabin) { const mx = sp.cabin[2][0] + 0.3, my = sp.cabin[1][2] + 0.12, mw = sp.body[3][1];
+    for (const sd of [1, -1]) { paint.push(box(.16, .11, .22, mx, my, sd * (mw + .08), c1)); dark.push(box(.03, .09, .18, mx - .08, my, sd * (mw + .08), glass)); }
+    dark.push(tint(new THREE.CylinderGeometry(.012, .012, .5, 4).translate(sp.cabin[1][0] + .2, sp.cabin[1][3] + .2, .2), carbon)); }
   if (sp.open) dark.push(tint(new THREE.SphereGeometry(.2, 12, 10).translate(sp.open[0], sp.open[1], 0), c3));
   else dark.push(tint(new THREE.SphereGeometry(.17, 10, 8).translate(sp.cabin[1][0] + .5, sp.cabin[1][3] - .22, .3), c3));
   const g = new THREE.Group(); g.rotation.order = 'YZX';
@@ -147,6 +150,8 @@ export function makeCar(e) {
   // numéro
   const nm = new THREE.Mesh(new THREE.PlaneGeometry(sp.num[2], sp.num[2]).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: numberTex(e.num), transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 }));
   nm.position.set(sp.num[0], sp.num[1] + 0.012, 0); bodyG.add(nm);
+  if (sp.cabin && sp.n >= 4) { const b3 = sp.body[3], sz = Math.min(0.5, (b3[3] - b3[2]) * 0.62), sy = (b3[2] + b3[3]) / 2 + 0.02;
+    for (const sd of [1, -1]) { const pl = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz), nm.material); pl.position.set(-0.15, sy, sd * (b3[1] + 0.012)); if (sd < 0) pl.rotation.y = Math.PI; bodyG.add(pl); } }
   // roues
   const w = sp.wheels, wg = wheelGeo(w.r, w.w), wheels = [];
   for (const [x, z, front] of [[w.fx, w.z, 1], [w.fx, -w.z, 1], [w.rx, w.z, 0], [w.rx, -w.z, 0]]) {

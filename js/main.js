@@ -24,7 +24,7 @@ const TEAMS = [['#e10600', '#ffffff'], ['#00d2be', '#111111'], ['#1e41ff', '#ffd
 const HELM = ['#ffd400', '#ffffff', '#ff3b30', '#00c2ff', '#7dff5a', '#ff8ad8', '#ff8a00', '#b084ff'];
 function defaults() {
   const entries = NAMES.map((name, i) => { const t = i >> 1; return { id: i, name, num: i + 1, team: t, slot: i & 1, type: CAR_TYPES[t % CAR_TYPES.length].id, c1: TEAMS[t][0], c2: TEAMS[t][1], c3: HELM[(i * 3) % HELM.length], livery: (t + (i & 1)) % 4, base: (Math.random() + Math.random() - 1) * 0.004, points: 0, wins: 0 }; });
-  return { v: 1, entries, settings: { count: 30, laps: 8, practice: 120, quali: 150, chaos: 1, weather: 'variable', bloom: true, shadows: true }, champ: { results: TRACKS.map(() => null) }, sel: 0, fav: 0 };
+  return { v: 1, entries, settings: { count: 30, laps: 8, practice: 120, quali: 180, chaos: 1, weather: 'variable', bloom: true, shadows: true }, champ: { results: TRACKS.map(() => null) }, sel: 0, fav: 0 };
 }
 let S; try { S = JSON.parse(localStorage.getItem('microgp-v1')); } catch (e) { }
 if (!S || S.v !== 1 || !S.entries || S.entries.length !== 40) S = defaults();
@@ -49,6 +49,9 @@ composer.addPass(new RenderPass(scene, camera)); const bloom = new UnrealBloomPa
 function resize() { const w = Math.max(2, innerWidth), h = Math.max(2, innerHeight); renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); particles.mat.uniforms.uScale.value = h * 0.5 / Math.tan(camera.fov * Math.PI / 360); }
 const particles = new Particles(6000), rain = new Rain(), clouds = new Clouds(), heli = new Heli(), balloons = makeBalloons();
 scene.add(particles.obj, rain.obj, clouds.group, heli.group, balloons.group);
+const SKN = 700, skids = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.7, 0.3).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x050505, transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), SKN * 2);
+skids.frustumCulled = false; skids.count = 0; scene.add(skids); let skI = 0; const skM = new THREE.Matrix4(), skQ = new THREE.Quaternion(), skS = new THREE.Vector3(1, 1, 1), skUp = new THREE.Vector3(0, 1, 0);
+function addSkid(x, y, z, hd) { const cs = Math.cos(hd), sn = Math.sin(hd); skQ.setFromAxisAngle(skUp, hd); for (const o of [0.78, -0.78]) { skM.compose(V3b.set(x + sn * o, y + 0.05, z + cs * o), skQ, skS); skids.setMatrixAt(skI % (SKN * 2), skM); skI++; } skids.count = Math.min(skI, SKN * 2); skids.instanceMatrix.needsUpdate = true; }
 addEventListener('resize', resize); resize();
 
 // ---------- scène courante ----------
@@ -68,7 +71,7 @@ function setup(type, isDemo) {
   const o = { type, chaos: S.settings.chaos, wet: env.rain > 0.3 ? env.rain : 0 };
   if (type === 'race') { o.laps = S.settings.laps; o.grid = weekendGrid && weekendGrid.length === entries.length ? weekendGrid : entries.map((e, i) => i).sort(() => Math.random() - 0.5); }
   else o.duration = isDemo ? 1e7 : type === 'practice' ? S.settings.practice : S.settings.quali;
-  sim = new Sim(tr, entries, o); simAcc = 0;
+  sim = new Sim(tr, entries, o); simAcc = 0; skI = 0; skids.count = 0; scrT = 0;
   carViews = entries.map((e, i) => { const g = makeCar(e); g.userData.ci = i; g.userData.spinA = 0; scene.add(g); return g; });
   pilotViews = entries.map(e => { const g = makePilot(e); scene.add(g); return g; });
   people = new People(world, sim, entries); scene.add(people.group);
@@ -103,7 +106,7 @@ function updateCars(dt, dtSim) {
     if (c.removed) { g.visible = false; continue; } g.visible = true;
     trackPos(tr, c.s, c.d, P); const yawR = c.yaw + c.spin, hd = Math.atan2(-P.tz, P.tx) + yawR;
     const sink = c.state === 'out' && c.outT > 13 ? (c.outT - 13) * 0.6 : 0;
-    g.position.set(P.x, P.y + 0.035 - sink, P.z); g.rotation.set(0, hd, Math.atan(P.sl) * Math.cos(yawR));
+    g.position.set(P.x, P.y + 0.035 - sink + c.hop + (1 - Math.cos(c.rollA)) * 0.55, P.z); g.rotation.set(c.rollA + Math.sin(T * 34 + i) * 0.07 * c.wob, hd, Math.atan(P.sl) * Math.cos(yawR));
     const latA = c.v * c.v * P.k, b = ud.body; b.rotation.x += (clamp(latA * 0.0035, -0.09, 0.09) - b.rotation.x) * Math.min(1, dt * 8); b.rotation.z += (clamp(-c.ax * 0.0028, -0.05, 0.05) - b.rotation.z) * Math.min(1, dt * 8);
     b.position.y = c.v > 5 ? Math.sin(T * 40 + i) * 0.006 : 0;
     ud.spinA += c.v * dtSim / ud.r; for (const w of ud.wheels) { w.m.rotation.z = -ud.spinA; if (w.front) w.piv.rotation.y = c.steer; }
@@ -120,6 +123,7 @@ function updateCars(dt, dtSim) {
   for (const f of sim.fx) {
     trackPos(tr, f.s, f.d, P); const x = P.x, y = P.y, z = P.z, R = () => Math.random() - .5;
     if (f.t === 'smoke') particles.emit(x + R(), y + 0.3, z + R(), R() * 2, 1 + Math.random(), R() * 2, 1.6, 1.4, 5, .9, .9, .9, 0.32, 0, 1);
+    else if (f.t === 'skid') addSkid(x, y, z, Math.atan2(-P.tz, P.tx) + f.x);
     else if (f.t === 'dust') particles.emit(x + R(), y + 0.3, z + R(), R() * 4, 1.5 + Math.random() * 2, R() * 4, 1.5, 1.4, 5, .8, .72, .55, 0.4, 0.5, 1.2);
     else if (f.t === 'grass') particles.emit(x + R(), y + 0.2, z + R(), R() * 5, 2 + Math.random() * 3, R() * 5, 0.8, 0.45, 0, .3, .5, .2, 0.9, 9, 0.5);
     else if (f.t === 'spark') for (let k = 0; k < f.n; k++) particles.emit(x, y + 0.5, z, R() * 14, 2 + Math.random() * 6, R() * 14, 0.35 + Math.random() * 0.3, 0.32, 0, 1, 0.75, 0.25, 1, 14, 0.5);
@@ -156,9 +160,22 @@ function updateCamera(dt) {
     camPos.lerp(V3b, camInit ? Math.min(1, dt * 6) : 1); camInit = true; camera.position.copy(camPos); camLook.set(V3.x + Math.cos(hd) * 6, V3.y + 0.6, V3.z - Math.sin(hd) * 6); camera.lookAt(camLook); fov = 62;
   } else if (camMode === 'heli') { camera.position.copy(heli.group.position).y -= 2; camLook.lerp(V3, camInit ? Math.min(1, dt * 5) : 1); camInit = true; camera.lookAt(camLook); fov = 30; }
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
+  if (controls.enabled && mode === 'session') keyCam(dt);
   if (controls.enabled) { if (mode === 'menu') { controls.autoRotate = true; controls.autoRotateSpeed = 0.35; } else controls.autoRotate = false; controls.update(); }
 }
 let suiviReset = false;
+const keys = new Set();
+function keyCam(dt) {
+  if (!keys.size) return; const off = V3b.copy(camera.position).sub(controls.target), d = off.length();
+  let fx = -off.x, fz = -off.z; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl; const sp = Math.max(14, d * 0.9) * dt * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.5 : 1);
+  let mx = 0, mz = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) { mx += fx; mz += fz; } if (keys.has('KeyS') || keys.has('ArrowDown')) { mx -= fx; mz -= fz; }
+  if (keys.has('KeyD') || keys.has('ArrowRight')) { mx -= fz; mz += fx; } if (keys.has('KeyA') || keys.has('ArrowLeft')) { mx += fz; mz -= fx; }
+  if ((mx || mz) && camMode === 'libre') { const nx = clamp(controls.target.x + mx * sp, -300, 300) - controls.target.x, nz = clamp(controls.target.z + mz * sp, -200, 200) - controls.target.z; controls.target.x += nx; controls.target.z += nz; camera.position.x += nx; camera.position.z += nz; }
+  const rot = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0), zm = (keys.has('KeyR') || keys.has('Equal') || keys.has('NumpadAdd') ? 1 : 0) - (keys.has('KeyF') || keys.has('Minus') || keys.has('NumpadSubtract') ? 1 : 0);
+  if (rot || zm) { off.copy(camera.position).sub(controls.target); if (rot) off.applyAxisAngle(skUp, rot * 1.3 * dt); if (zm) off.multiplyScalar(Math.exp(-zm * 1.4 * dt)); if (off.length() > 6 && off.length() < 1400) camera.position.copy(controls.target).add(off); }
+}
+function overview() { setCam('libre'); controls.target.set(0, 0, 15); camera.position.set(-60, 300, 470); }
 function setCam(m) { if (m === 'suivi' && camMode !== 'libre' && camMode !== 'suivi') suiviReset = true; const fromAuto = camMode === 'tv' || camMode === 'chase' || camMode === 'heli'; camMode = m; camInit = false; tvSpot = null; $$('.cam').forEach(b => b.classList.toggle('on', b.dataset.cam === m)); if (m === 'libre') { camera.fov = 38; camera.updateProjectionMatrix(); if (fromAuto || camera.position.y < 8 || camera.position.distanceTo(controls.target) < 12) { controls.target.set(0, 0, 15); camera.position.set(-60, 300, 470); } } }
 
 // ---------- HUD ----------
@@ -308,12 +325,18 @@ $$('.sp').forEach(b => b.onclick = () => setSpeed(+b.dataset.sp)); $$('.cam').fo
 $('#bPause').onclick = () => { paused = !paused; $('#bPause').textContent = paused ? '▶' : '⏸'; };
 $('#rain').oninput = e => { env.rainT = e.target.value / 100; }; $('#autoW').onchange = e => { env.auto = e.target.checked; };
 $('#hour').oninput = e => { env.hour = +e.target.value; const h = Math.floor(env.hour) % 24, m = Math.round((env.hour % 1) * 60); $('#hourLbl').textContent = h + 'h' + (m ? (m < 10 ? '0' : '') + m : ''); };
-$('#bMenu').onclick = () => openMenu(); $('#goBtn').onclick = () => { sim.startRace(); $('#goBtn').classList.add('hidden'); };
+$('#bMenu').onclick = () => openMenu(); $('#bView').onclick = () => overview(); $('#bHelp').onclick = () => $('#help').classList.toggle('hidden'); $('#goBtn').onclick = () => { sim.startRace(); $('#goBtn').classList.add('hidden'); };
 $('#bSkip').onclick = () => { if (!sim || sim.done) return; big('Avance rapide…'); setTimeout(() => { sim.skip(); hudT = 0; }, 60); };
 $('#tower').onclick = e => { const r = e.target.closest('.trow'); if (r) { selCar = +r.dataset.ci; camInit = false; if (camMode === 'libre') setCam('suivi'); hudT = 0; } };
-addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || mode !== 'session') return; if (e.code === 'Space') { e.preventDefault(); $('#bPause').click(); } const i = '1234'.indexOf(e.key); if (i >= 0) setSpeed([1, 2, 4, 8][i]); if (e.key === 'c') { const m = ['libre', 'suivi', 'tv', 'chase', 'heli']; setCam(m[(m.indexOf(camMode) + 1) % m.length]); } });
+addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || mode !== 'session') return; keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); if (e.code === 'Space') { e.preventDefault(); $('#bPause').click(); } const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (i >= 0) setSpeed([1, 2, 4, 8][i]); if (e.code === 'KeyV') overview(); if (e.code === 'KeyC') { const m = ['libre', 'suivi', 'tv', 'chase', 'heli']; setCam(m[(m.indexOf(camMode) + 1) % m.length]); } });
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let downX = 0, downY = 0;
 canvas.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
+canvas.addEventListener('dblclick', e => {
+  if (mode !== 'session' || !world) return; mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObjects(world.group.children, false)[0]; if (!hit) return; if (camMode !== 'libre') setCam('libre');
+  const off = camera.position.clone().sub(controls.target); if (off.length() > 70) off.setLength(Math.max(40, off.length() * 0.45)); controls.target.copy(hit.point); camera.position.copy(hit.point).add(off);
+});
 canvas.addEventListener('pointerup', e => {
   if (mode !== 'session' || Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
   mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera);
@@ -322,6 +345,14 @@ canvas.addEventListener('pointerup', e => {
 });
 
 // ---------- boucle ----------
+let scrT = 0;
+function drawScreen() {
+  const cv = world.screen.c, x = cv.getContext('2d'); x.fillStyle = '#0b0e15'; x.fillRect(0, 0, 512, 256); x.fillStyle = '#e3162b'; x.fillRect(0, 0, 512, 44);
+  x.fillStyle = '#fff'; x.font = 'italic 900 28px Arial'; x.textBaseline = 'middle'; x.textAlign = 'left'; x.fillText(SESS[sim.type].toUpperCase(), 14, 23); x.textAlign = 'right'; x.font = '700 22px Arial';
+  x.fillText(sim.type === 'race' ? 'TOUR ' + Math.min(sim.o.laps, Math.max(1, sim.order[0].laps + 1)) + '/' + sim.o.laps : (demo ? 'MICRO GP' : Math.floor(sim.clock / 60) + ':' + String(Math.floor(sim.clock % 60)).padStart(2, '0')), 498, 23);
+  sim.order.slice(0, 6).forEach((c, i) => { const y = 62 + i * 33; x.fillStyle = i % 2 ? '#141925' : '#1a2030'; x.fillRect(0, y - 15, 512, 31); x.fillStyle = c.e.c1; x.fillRect(48, y - 11, 8, 23); x.fillStyle = '#ffd166'; x.textAlign = 'left'; x.font = '900 24px Arial'; x.fillText(i + 1, 14, y + 1); x.fillStyle = '#fff'; x.font = '700 23px Arial'; x.fillText(c.e.name, 68, y + 1); x.textAlign = 'right'; x.fillStyle = '#9fb0c8'; x.font = '600 20px Arial'; x.fillText(sim.type === 'race' ? (i ? gapStr(c, sim.order[0], i) : 'LEADER') : fmt(c.best), 498, y + 1); });
+  world.screen.tex.needsUpdate = true;
+}
 const clock = new THREE.Clock(), H = 1 / 60;
 function frame() {
   requestAnimationFrame(frame);
@@ -333,6 +364,7 @@ function frame() {
     for (let i = 0; i < 5; i++) world.pods[i].material.color.setHex(i < sim.lights ? 0xff1a10 : 0x300000).multiplyScalar(i < sim.lights ? 3 : 1);
     const lead = sim.order.find(c => !c.removed && c.state !== 'garage') || sim.cars[0]; trackPos(tr, lead.s, lead.d, P); heli.update(dt, V3.set(P.x, P.y, P.z));
     if (mode === 'session') updateHud(dt);
+    scrT -= dt; if (scrT <= 0) { scrT = 1; drawScreen(); }
   }
   balloons.update(T); particles.update(dt); updateCamera(dt);
   if (S.settings.bloom) { bloom.strength = 0.12 + (1 - env.day) * 0.4; composer.render(); } else renderer.render(scene, camera);
