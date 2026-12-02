@@ -13,26 +13,34 @@ const pick = a => a[(Math.random() * a.length) | 0];
 class Figures {
   constructor(n, opt = {}) {
     this.n = n; this.group = new THREE.Group();
-    const cs = opt.lo ? 1 : 3, rs = opt.lo ? 5 : 8, cap = (r, len, y) => new THREE.CapsuleGeometry(r, len, cs, rs).translate(0, y, 0);
-    const geos = [new THREE.CapsuleGeometry(.2, .27, cs, rs).scale(.7, 1, 1.03), new THREE.IcosahedronGeometry(.155, opt.lo ? 1 : 2), new THREE.SphereGeometry(.17, rs, 4, 0, 6.2832, 0, 1.7),
-      cap(.085, .63, -.4), cap(.085, .63, -.4), cap(.06, .44, -.26), cap(.06, .44, -.26)];
+    const cs = opt.lo ? 1 : 3, rs = opt.lo ? 5 : 8, W = (g, v = 1) => { if (g.index) g = g.toNonIndexed(); const n = g.attributes.position.count; g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(v), 3)); return g; };
+    const cap = (r, len, y) => W(new THREE.CapsuleGeometry(r, len, cs, rs).translate(0, y, 0));
+    const head = mergeGeometries([W(new THREE.IcosahedronGeometry(.155, opt.lo ? 1 : 2)), W(new THREE.SphereGeometry(.024, 5, 4).translate(.135, .025, .058), .08), W(new THREE.SphereGeometry(.024, 5, 4).translate(.135, .025, -.058), .08), W(new THREE.BoxGeometry(.04, .04, .03).translate(.155, -.02, 0), .86), W(new THREE.CylinderGeometry(.06, .07, .1, 6).translate(0, -.17, 0), .92)]);
+    const lleg = () => mergeGeometries([cap(.072, .25, -.2), W(new THREE.BoxGeometry(.25, .09, .13).translate(.05, -.385, 0), .16)]);
+    const farm = () => mergeGeometries([cap(.05, .16, -.13), W(new THREE.SphereGeometry(.058, 6, 5).translate(0, -.28, 0), .97)]);
+    const geos = [mergeGeometries([W(new THREE.CapsuleGeometry(.2, .27, cs, rs).scale(.7, 1, 1.03)), W(new THREE.SphereGeometry(.085, 6, 5).translate(0, .25, .23)), W(new THREE.SphereGeometry(.085, 6, 5).translate(0, .25, -.23))]), head, W(new THREE.SphereGeometry(.172, rs, 4, 0, 6.2832, 0, 1.7)),
+      cap(.09, .24, -.2), cap(.09, .24, -.2), cap(.064, .16, -.14), cap(.064, .16, -.14), lleg(), lleg(), farm(), farm()];
     this.piv = [[0, 1.1, 0], [0, 1.56, 0], [-.02, 1.575, 0], [0, .8, .11], [0, .8, -.11], [0, 1.37, .27], [0, 1.37, -.27]];
     this.m = geos.map((g, k) => {
-      const mat = new THREE.MeshStandardMaterial({ roughness: k === 1 ? 0.7 : 0.9 });
+      const mat = new THREE.MeshStandardMaterial({ roughness: k === 1 ? 0.7 : 0.9, vertexColors: true });
       if (opt.uni) { const ph = new Float32Array(n); for (let i = 0; i < n; i++) ph[i] = opt.ph[i]; g.setAttribute('aPh', new THREE.InstancedBufferAttribute(ph, 1));
         mat.onBeforeCompile = sh => { sh.uniforms.uTime = opt.uni.uTime; sh.uniforms.uCheer = opt.uni.uCheer;
           sh.vertexShader = 'uniform float uTime; uniform float uCheer; attribute float aPh;\n' + sh.vertexShader.replace('#include <project_vertex>', THREE.ShaderChunk.project_vertex.replace('mvPosition = instanceMatrix * mvPosition;', 'mvPosition = instanceMatrix * mvPosition;\n  mvPosition.y += max(0.0, sin(uTime*(6.0+fract(aPh)*4.0)+aPh)) * 0.34 * step(1.0 - uCheer, fract(aPh*0.37));')); }; }
       const im = new THREE.InstancedMesh(g, mat, n); im.frustumCulled = false; im.castShadow = !!opt.shadow && k !== 2; this.group.add(im); return im;
     });
-    this.B = new THREE.Matrix4(); this.L = new THREE.Matrix4(); this.M = new THREE.Matrix4(); this.Q = new THREE.Quaternion(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0); this.c = new THREE.Color();
+    this.K = new THREE.Matrix4(); this.B = new THREE.Matrix4(); this.L = new THREE.Matrix4(); this.M = new THREE.Matrix4(); this.Q = new THREE.Quaternion(); this.V = new THREE.Vector3(); this.S = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0); this.c = new THREE.Color();
   }
-  colors(i, shirt, pants, skin, hair) { const c = this.c, m = this.m; m[0].setColorAt(i, c.set(shirt)); m[5].setColorAt(i, c); m[6].setColorAt(i, c); m[3].setColorAt(i, c.set(pants)); m[4].setColorAt(i, c); m[1].setColorAt(i, c.set(skin)); m[2].setColorAt(i, c.set(hair)); }
+  colors(i, shirt, pants, skin, hair) { const c = this.c, m = this.m; m[0].setColorAt(i, c.set(shirt)); m[5].setColorAt(i, c); m[6].setColorAt(i, c); m[3].setColorAt(i, c.set(pants)); m[4].setColorAt(i, c); m[7].setColorAt(i, c); m[8].setColorAt(i, c); m[1].setColorAt(i, c.set(skin)); m[9].setColorAt(i, c); m[10].setColorAt(i, c); m[2].setColorAt(i, c.set(hair)); }
   // legA : balancement des jambes ; armL/armR : angle des bras ; sit : assis
   pose(i, x, y, z, yaw, h, legA, armL, armR, sit) {
     const { B, L, M, piv, m } = this; this.Q.setFromAxisAngle(this.up, yaw); B.compose(this.V.set(x, y - (sit ? 0.4 * h : 0), z), this.Q, this.S.set(h, h, h));
     for (let k = 0; k < 7; k++) {
-      const p = piv[k]; let a = 0; if (k === 3) a = sit ? 1.35 : legA; else if (k === 4) a = sit ? 1.35 : -legA; else if (k === 5) a = armL; else if (k === 6) a = armR;
+      const p = piv[k]; let a = 0, kn = 0; if (k === 3) a = sit ? 1.35 : legA; else if (k === 4) a = sit ? 1.35 : -legA; else if (k === 5) a = armL; else if (k === 6) a = armR;
       if (a) L.makeRotationZ(a); else L.identity(); L.setPosition(p[0], p[1], p[2]); M.multiplyMatrices(B, L); m[k].setMatrixAt(i, M);
+      if (k < 3) continue;
+      // genou / coude : second segment articulé
+      if (k < 5) kn = sit ? -1.35 : -(0.08 + 1.1 * Math.max(0, -a) + 0.25 * Math.max(0, a)); else kn = a > 1.5 ? 0.25 : 0.3 + 0.7 * Math.max(0, a);
+      L.makeRotationZ(kn); L.setPosition(0, k < 5 ? -0.4 : -0.28, 0); this.K.multiplyMatrices(M, L); m[k + 4].setMatrixAt(i, this.K);
     }
   }
   flush() { for (const im of this.m) im.instanceMatrix.needsUpdate = true; }

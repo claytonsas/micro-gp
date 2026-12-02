@@ -160,7 +160,12 @@ export function makeCar(e) {
   const bodyG = new THREE.Group(); g.add(bodyG);
   const pm = new THREE.Mesh(mergeGeometries(paint), paintMat), dm = new THREE.Mesh(mergeGeometries(dark), darkMat);
   pm.castShadow = dm.castShadow = true; pm.receiveShadow = true; bodyG.add(pm, dm);
-  let fwM = null, rwM = null;
+  let fwM = null, rwM = null, swM = null;
+  if (t === 'f1') { // volant et gants
+    const gl = new THREE.Color(e.c3).multiplyScalar(0.8);
+    swM = new THREE.Mesh(mergeGeometries([box(.03, .15, .3, 0, 0, 0, carbon), box(.035, .09, .12, .004, 0, 0, glass), box(.04, .13, .05, 0, 0, .15, carbon), box(.04, .13, .05, 0, 0, -.15, carbon),
+      tint(new THREE.SphereGeometry(.05, 8, 6).translate(-.01, 0, .15), gl), tint(new THREE.SphereGeometry(.05, 8, 6).translate(-.01, 0, -.15), gl), box(.2, .05, .05, -.1, -.03, .16, c1), box(.2, .05, .05, -.1, -.03, -.16, c1)]), darkMat);
+    swM.position.set(.42, .71, 0); bodyG.add(swM); }
   if (fwG) { fwM = new THREE.Mesh(fwG, paintMat); rwM = new THREE.Mesh(rwG, paintMat); fwM.castShadow = rwM.castShadow = true; bodyG.add(fwM, rwM);
     const lum = c => c.r * 0.3 + c.g * 0.6 + c.b * 0.1, ink = c => (lum(c) > 0.35 ? '#111318' : '#ffffff');
     const hsh = (((e.team ?? e.num) + 3) * 2654435761) >>> 0, sA = SPONSORS[hsh % 12], sB = SPONSORS[(hsh >>> 5) % 12];
@@ -190,7 +195,7 @@ export function makeCar(e) {
     const ww = front ? w.w : (w.rw || w.w), piv = new THREE.Group(); piv.position.set(x, w.r, z); const m = new THREE.Mesh(wheelGeo(w.r, ww), wheelMat); m.castShadow = true;
     const ring = new THREE.Mesh(capGeo(w.r, ww), ringMats.M); m.add(ring); rings.push(ring); piv.add(m); g.add(piv); wheels.push({ piv, m, front });
   }
-  g.userData = { rings, fw: fwM, rw: rwM, tyre: 'M', wheels, body: bodyG, tailMat, r: w.r, beam, numTex: nm.material.map, len: fx - rxx };
+  g.userData = { rings, sw: swM, fw: fwM, rw: rwM, tyre: 'M', wheels, body: bodyG, tailMat, r: w.r, beam, numTex: nm.material.map, len: fx - rxx };
   return g;
 }
 

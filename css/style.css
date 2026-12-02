@@ -143,3 +143,7 @@ input[type=range] { accent-color: var(--red); }
 .betBtn { margin-top: 10px; width: 100%; padding: 7px 8px; border-radius: 8px; border: 1px solid rgba(255, 209, 102, .6); background: rgba(255, 209, 102, .14); color: #ffd166; font-weight: 800; cursor: pointer; }
 .bet { margin: 8px 0 10px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 209, 102, .12); border: 1px solid rgba(255, 209, 102, .4); font-weight: 700; }
 .bet b { color: #ffd166; }
+
+#povHud { position: absolute; left: 50%; top: 78px; transform: translateX(-50%); display: flex; align-items: baseline; gap: 10px; padding: 6px 18px; border-radius: 12px; background: rgba(8, 10, 14, .62); border: 1px solid rgba(255, 255, 255, .14); font-variant-numeric: tabular-nums; pointer-events: none; }
+#povHud.hidden { display: none; }
+#povHud b { font-size: 34px; font-style: italic; color: #ffd166; } #povHud span { font-size: 30px; font-weight: 800; } #povHud small { color: var(--mut); }

@@ -178,7 +178,7 @@ function updateCars(dt, dtSim) {
     g.position.set(P.x, P.y + 0.035 - sink + c.hop + (1 - Math.cos(c.rollA)) * 0.55, P.z); g.rotation.set(c.rollA + Math.sin(T * 34 + i) * 0.07 * c.wob, hd, Math.atan(P.sl) * Math.cos(yawR));
     const latA = c.v * c.v * P.k, b = ud.body; b.rotation.x += (clamp(latA * 0.0035, -0.09, 0.09) - b.rotation.x) * Math.min(1, dt * 8); b.rotation.z += (clamp(-c.ax * 0.0028, -0.05, 0.05) - b.rotation.z) * Math.min(1, dt * 8);
     b.position.y = c.v > 5 ? Math.sin(T * 40 + i) * 0.006 : 0;
-    ud.spinA += c.v * dtSim / ud.r; for (const w of ud.wheels) { w.m.rotation.z = -ud.spinA; if (w.front) w.piv.rotation.y = c.steer; }
+    ud.spinA += c.v * dtSim / ud.r; for (const w of ud.wheels) { w.m.rotation.z = -ud.spinA; if (w.front) w.piv.rotation.y = c.steer; } if (ud.sw) ud.sw.rotation.x = -c.steer * 3.2;
     let stopP = -1; if (c.state === 'box' && sim.type === 'race' && !c.finished) stopP = 1 - Math.max(0, c.boxT) / c.boxT0;
     if (stopP >= 0) { const off = stopP > 0.22 && stopP < 0.68; for (const w of ud.wheels) w.piv.visible = !off; g.position.y += stopP > 0.08 && stopP < 0.9 ? 0.13 : 0; if (off && Math.random() < dtSim * 6) particles.emit(P.x + (Math.random() - .5) * 3, P.y + 0.4, P.z + (Math.random() - .5) * 2, (Math.random() - .5) * 6, 2 + Math.random() * 3, (Math.random() - .5) * 6, 0.3, 0.25, 0, 1, 0.8, 0.3, 1, 12, 0.5); }
     else if (c.state !== 'out') for (const w of ud.wheels) w.piv.visible = true;
@@ -219,6 +219,7 @@ function updateCars(dt, dtSim) {
 
 // ---------- caméra ----------
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), prevTarget = new THREE.Vector3(); let camInit = false, tvSpot = null, tvT = 0;
+const pov = { yaw: 0, pitch: 0, fov: 80, drag: false }, povE = new THREE.Euler(), povQ = new THREE.Quaternion();
 function carWorld(i, out) { const c = sim.cars[i]; trackPos(tr, c.s, c.d, P); out.set(P.x, P.y + 0.6, P.z); return c; }
 function updateCamera(dt) {
   if (!sim) return;
@@ -234,10 +235,18 @@ function updateCamera(dt) {
   } else if (camMode === 'chase') {
     const hd = Math.atan2(-P.tz, P.tx) + c.yaw; V3b.set(V3.x - Math.cos(hd) * 8.5, V3.y + 2.8, V3.z + Math.sin(hd) * 8.5);
     camPos.lerp(V3b, camInit ? Math.min(1, dt * 6) : 1); camInit = true; camera.position.copy(camPos); camLook.set(V3.x + Math.cos(hd) * 6, V3.y + 0.6, V3.z - Math.sin(hd) * 6); camera.lookAt(camLook); fov = 62;
+  } else if (camMode === 'pov') {
+    const b = carViews[selCar].userData.body; b.updateWorldMatrix(true, false); camera.position.set(0.19, 0.9, 0).applyMatrix4(b.matrixWorld); b.getWorldQuaternion(camera.quaternion);
+    const kr = (keys.has('KeyQ') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyE') || keys.has('ArrowRight') ? 1 : 0), kp = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+    pov.yaw = clamp(pov.yaw + kr * dt * 1.8, -2.7, 2.7); pov.pitch = clamp(pov.pitch + kp * dt * 1.2, -0.6, 0.7);
+    const sh = c.v * 0.00006; povE.set(pov.pitch + (Math.random() - .5) * sh, -Math.PI / 2 + pov.yaw + (Math.random() - .5) * sh, 0, 'YXZ'); camera.quaternion.multiply(povQ.setFromEuler(povE)); fov = pov.fov; camInit = true;
   } else if (camMode === 'tribune') {
+
     const st = world.stands[standI % world.stands.length]; let tgt = V3; if (Math.hypot(V3.x - st.view[0], V3.z - st.view[2]) > 170) { let bd = 1e9; for (const o of sim.cars) { if (o.removed || o.state === 'garage') continue; trackPos(tr, o.s, o.d, P); const dd = Math.hypot(P.x - st.view[0], P.z - st.view[2]); if (dd < bd) { bd = dd; V3b.set(P.x, P.y + 0.6, P.z); } } if (bd < 1e9) tgt = V3b; }
     camera.position.set(st.view[0], st.view[1], st.view[2]); camLook.lerp(tgt, camInit ? Math.min(1, dt * 4) : 1); camInit = true; camera.lookAt(camLook); fov = clamp(2 * Math.atan(14 / camera.position.distanceTo(camLook)) * 57.3, 16, 58);
   } else if (camMode === 'heli') { camera.position.copy(heli.group.position).y -= 2; camLook.lerp(V3, camInit ? Math.min(1, dt * 5) : 1); camInit = true; camera.lookAt(camLook); fov = 30; }
+  { const nr = camMode === 'pov' ? 0.12 : 1; if (camera.near !== nr) { camera.near = nr; camera.updateProjectionMatrix(); } const ph = $('#povHud'), on = camMode === 'pov' && mode === 'session'; if (ph.classList.contains('hidden') === on) ph.classList.toggle('hidden', !on);
+    if (on) { const g = c.v < 2 ? 'N' : 1 + Math.min(7, Math.floor(clamp(c.v / 92, 0, 0.999) * 8)); $('#povGear').textContent = g; $('#povKmh').textContent = Math.round(c.v * 3.6); } }
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
   if (fly) { fly.t = Math.min(1, fly.t + dt * 1.3); const u = fly.t * fly.t * (3 - 2 * fly.t); controls.target.lerpVectors(fly.t0, fly.t1, u); camera.position.lerpVectors(fly.p0, fly.p1, u); if (fly.t >= 1 || camMode !== 'libre') fly = null; }
   if (controls.enabled && mode === 'session') keyCam(dt);
@@ -259,7 +268,7 @@ let fly = null;
 function flyTo(tx, ty, tz, px, py, pz) { setCam('libre'); fly = { t: 0, t0: controls.target.clone(), p0: camera.position.clone(), t1: new THREE.Vector3(tx, ty, tz), p1: new THREE.Vector3(px, py, pz) }; }
 function overview() { flyTo(0, 0, 15, -60, 300, 470); }
 const VIEWS = { all: overview, pits: () => flyTo(-30, 1, 88, -55, 26, 128), grid: () => flyTo(60, 0, 104, 118, 16, 126), t1: () => { const i = tr.curb.findIndex((c, k) => c && k > 30); flyTo(tr.x[i], tr.y[i], tr.z[i], tr.x[i] + 30, tr.y[i] + 34, tr.z[i] + 46); } };
-function setCam(m) { if (m === 'tribune' && camMode === 'tribune') standI++; if (m === 'suivi' && camMode !== 'libre' && camMode !== 'suivi') suiviReset = true; const fromAuto = camMode === 'tv' || camMode === 'chase' || camMode === 'heli' || camMode === 'tribune'; camMode = m; camInit = false; tvSpot = null; $$('.cam').forEach(b => b.classList.toggle('on', b.dataset.cam === m)); if (m === 'libre') { camera.fov = 38; camera.updateProjectionMatrix(); if (fromAuto || camera.position.y < 8 || camera.position.distanceTo(controls.target) < 12) { controls.target.set(0, 0, 15); camera.position.set(-60, 300, 470); } } }
+function setCam(m) { if (m === 'tribune' && camMode === 'tribune') standI++; if (m === 'suivi' && camMode !== 'libre' && camMode !== 'suivi') suiviReset = true; if (m === 'pov') { pov.yaw = 0; pov.pitch = 0; } const fromAuto = camMode === 'tv' || camMode === 'pov' || camMode === 'chase' || camMode === 'heli' || camMode === 'tribune'; camMode = m; camInit = false; tvSpot = null; $$('.cam').forEach(b => b.classList.toggle('on', b.dataset.cam === m)); if (m === 'libre') { camera.fov = 38; camera.updateProjectionMatrix(); if (fromAuto || camera.position.y < 8 || camera.position.distanceTo(controls.target) < 12) { controls.target.set(0, 0, 15); camera.position.set(-60, 300, 470); } } }
 
 // ---------- HUD ----------
 const SESS = { practice: 'Essais libres', quali: 'Qualifications', race: 'Course' };
@@ -450,11 +459,16 @@ $('#rain').oninput = e => { env.rainT = e.target.value / 100; }; $('#autoW').onc
 $('#hour').oninput = e => { env.hour = +e.target.value; const h = Math.floor(env.hour) % 24, m = Math.round((env.hour % 1) * 60); $('#hourLbl').textContent = h + 'h' + (m ? (m < 10 ? '0' : '') + m : ''); };
 $('#bMenu').onclick = () => openMenu(); $$('.view').forEach(b => b.onclick = () => VIEWS[b.dataset.v]()); canvas.addEventListener('pointerdown', () => { fly = null; }); canvas.addEventListener('wheel', () => { fly = null; }, { passive: true }); $('#bHelp').onclick = () => $('#help').classList.toggle('hidden'); $('#goBtn').onclick = () => { sim.startRace(); $('#goBtn').classList.add('hidden'); };
 $('#card').addEventListener('pointerdown', ev => { if (ev.target.classList.contains('betBtn') && sim) { S.fav = sim.cars[selCar].e.id; save(); hudT = 0; } });
+canvas.addEventListener('pointerdown', e => { if (camMode === 'pov') { pov.drag = true; pov.px = e.clientX; pov.py = e.clientY; } });
+canvas.addEventListener('pointermove', e => { if (!pov.drag || camMode !== 'pov') return; pov.yaw = clamp(pov.yaw - (e.clientX - pov.px) * 0.005, -2.7, 2.7); pov.pitch = clamp(pov.pitch - (e.clientY - pov.py) * 0.004, -0.6, 0.7); pov.px = e.clientX; pov.py = e.clientY; });
+addEventListener('pointerup', () => { pov.drag = false; });
+canvas.addEventListener('wheel', e => { if (camMode === 'pov') { pov.fov = clamp(pov.fov + Math.sign(e.deltaY) * 4, 45, 100); e.preventDefault(); } }, { passive: false });
+canvas.addEventListener('dblclick', () => { if (camMode === 'pov') { pov.yaw = 0; pov.pitch = 0; } });
 $('#bSnd').onclick = () => { if (!AC) initSound(); sndOn = !sndOn; if (sndOn) AC.resume(); $('#bSnd').textContent = sndOn ? '🔊' : '🔇'; };
 $('#bSkip').onclick = () => { if (!sim || sim.done) return; big('Avance rapide…'); setTimeout(() => { sim.skip(); hudT = 0; }, 60); };
 $('#tower').onclick = e => { const r = e.target.closest('.trow'); if (r) { selCar = +r.dataset.ci; camInit = false; if (camMode === 'libre') setCam('suivi'); hudT = 0; } };
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
-addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || mode !== 'session') return; keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); if (e.code === 'Space') { e.preventDefault(); $('#bPause').click(); } const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (i >= 0) setSpeed([1, 2, 4, 8][i]); if (e.code === 'KeyV') overview(); if (e.code === 'KeyC') { const m = ['libre', 'suivi', 'tv', 'chase', 'tribune', 'heli']; setCam(m[(m.indexOf(camMode) + 1) % m.length]); } });
+addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || mode !== 'session') return; keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); if (e.code === 'Space') { e.preventDefault(); $('#bPause').click(); } const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (i >= 0) setSpeed([1, 2, 4, 8][i]); if (e.code === 'KeyV') overview(); if (e.code === 'KeyC') { const m = ['libre', 'suivi', 'tv', 'chase', 'pov', 'tribune', 'heli']; setCam(m[(m.indexOf(camMode) + 1) % m.length]); } });
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let downX = 0, downY = 0;
 canvas.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; });
 canvas.addEventListener('dblclick', e => {
