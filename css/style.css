@@ -99,7 +99,7 @@ input[type=range] { accent-color: var(--red); }
 #card .kv b { font-size: 16px; font-variant-numeric: tabular-nums; }
 #card .dmg { height: 5px; background: rgba(255, 255, 255, .12); border-radius: 3px; margin-top: 10px; overflow: hidden; }
 #card .dmg i { display: block; height: 100%; background: linear-gradient(90deg, #2ecc71, #f1c40f, #e74c3c); }
-#ticker { position: absolute; right: 14px; bottom: 84px; width: 330px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none !important; }
+#ticker { position: absolute; right: 14px; bottom: 166px; width: 330px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none !important; }
 .tk { background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--mut); padding: 7px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; animation: tkin .3s ease-out; backdrop-filter: blur(10px); }
 .tk.crash, .tk.out { border-left-color: var(--red); } .tk.fast { border-left-color: #b84dff; } .tk.lead, .tk.win { border-left-color: var(--gold); } .tk.pit { border-left-color: #2b7bff; } .tk.spin { border-left-color: #ff9f1a; }
 @keyframes tkin { from { transform: translateX(30px); opacity: 0; } }
@@ -136,3 +136,10 @@ input[type=range] { accent-color: var(--red); }
 
 .trow .ty.cS { background: #e10600; } .trow .ty.cM { background: #ffd200; color: #111; } .trow .ty.cH { background: #f2f2f2; color: #111; } .trow .ty.cP { background: #1e6fff; }
 .tk.vsc { border-left-color: #ffd400; } .tk.green { border-left-color: #1faa4b; }
+
+#mini { position: absolute; right: 14px; bottom: 14px; width: 230px; height: 140px; pointer-events: none; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .6)); }
+@media (max-width: 1250px) { #mini { bottom: auto; top: 270px; width: 190px; height: 116px; } }
+@media (max-width: 900px) { #mini { display: none; } }
+.betBtn { margin-top: 10px; width: 100%; padding: 7px 8px; border-radius: 8px; border: 1px solid rgba(255, 209, 102, .6); background: rgba(255, 209, 102, .14); color: #ffd166; font-weight: 800; cursor: pointer; }
+.bet { margin: 8px 0 10px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 209, 102, .12); border: 1px solid rgba(255, 209, 102, .4); font-weight: 700; }
+.bet b { color: #ffd166; }

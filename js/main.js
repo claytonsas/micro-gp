@@ -30,6 +30,8 @@ let S; try { S = JSON.parse(localStorage.getItem('microgp-v1')); } catch (e) { }
 if (!S || S.v !== 1 || !S.entries || S.entries.length !== 40) S = defaults();
 if (!S.settings.cat) S.settings.cat = 'f1';
 if (!S.settings.decor) S.settings.decor = 'ciel';
+if (S.coins == null) S.coins = 100;
+const STAKE = 20;
 const save = () => { try { localStorage.setItem('microgp-v1', JSON.stringify(S)); } catch (e) { } };
 
 // ---------- rendu ----------
@@ -268,6 +270,39 @@ function gapStr(c, lead, i) {
   const dl = Math.floor((lead.dist - c.dist) / tr.L); if (dl >= 1 && lead.laps > c.laps) return '+' + dl + ' T';
   return '+' + ((lead.dist - c.dist) / Math.max(30, (lead.v + c.v) / 2 + 20)).toFixed(1);
 }
+// ---------- carte en direct ----------
+let miniTr = null, miniP = null, miniF = null;
+function drawMini() {
+  const cv = $('#mini'), x = cv.getContext('2d'), W = cv.width, H = cv.height;
+  if (miniTr !== tr) { miniTr = tr; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (let i = 0; i < tr.n; i++) { x0 = Math.min(x0, tr.x[i]); x1 = Math.max(x1, tr.x[i]); z0 = Math.min(z0, tr.z[i]); z1 = Math.max(z1, tr.z[i]); }
+    const sc = Math.min((W - 36) / (x1 - x0), (H - 36) / (z1 - z0)), ox = (W - (x1 - x0) * sc) / 2 - x0 * sc, oz = (H - (z1 - z0) * sc) / 2 - z0 * sc; miniF = (px, pz) => [px * sc + ox, pz * sc + oz];
+    miniP = new Path2D(); for (let i = 0; i < tr.n; i += 2) { const [a, b] = miniF(tr.x[i], tr.z[i]); if (i) miniP.lineTo(a, b); else miniP.moveTo(a, b); } miniP.closePath(); }
+  x.clearRect(0, 0, W, H); x.lineJoin = 'round'; x.strokeStyle = 'rgba(8,10,14,.7)'; x.lineWidth = 13; x.stroke(miniP); x.strokeStyle = sim.vsc ? '#ffd166' : '#eef0f3'; x.lineWidth = 5; x.stroke(miniP);
+  const [fx, fz] = miniF(95, 105); x.fillStyle = '#e63946'; x.fillRect(fx - 2, fz - 9, 4, 18);
+  for (let i = sim.order.length - 1; i >= 0; i--) { const c = sim.order[i]; if (c.removed || c.state === 'garage') continue; trackPos(tr, c.s, c.d, P); const [a, b] = miniF(P.x, P.z), sel = c.i === selCar, fav = c.e.id === S.fav;
+    x.beginPath(); x.arc(a, b, sel ? 10 : fav ? 8 : 6, 0, 7); x.fillStyle = c.state === 'out' ? '#555' : c.e.c1; x.fill(); x.lineWidth = sel || fav ? 3 : 1.5; x.strokeStyle = sel ? '#fff' : fav ? '#ffd166' : '#0a0c10'; x.stroke(); }
+}
+// ---------- son (moteur du pilote suivi, peloton, public, chocs) ----------
+let AC = null, snd = null, sndOn = false;
+function initSound() {
+  AC = new (window.AudioContext || window.webkitAudioContext)(); const master = AC.createGain(); master.gain.value = 0.55; master.connect(AC.destination);
+  const nb = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const osc = (type) => { const o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain(); o.type = type; f.type = 'lowpass'; g.gain.value = 0; o.connect(f); f.connect(g); g.connect(master); o.start(); return { o, f, g }; };
+  const noise = (ft, fq, q) => { const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(); s.buffer = nb; s.loop = true; f.type = ft; f.frequency.value = fq; f.Q.value = q; g.gain.value = 0; s.connect(f); f.connect(g); g.connect(master); s.start(); return { f, g }; };
+  snd = { master, nb, e1: osc('sawtooth'), e2: osc('square'), pack: noise('bandpass', 900, 0.8), crowd: noise('bandpass', 1500, 0.4), rain: noise('highpass', 4000, 0.3) };
+}
+function thud(vol) { if (!snd || !sndOn) return; const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), t0 = AC.currentTime; s.buffer = snd.nb; f.type = 'lowpass'; f.frequency.value = 700; g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.5); s.connect(f); f.connect(g); g.connect(snd.master); s.start(t0, Math.random()); s.stop(t0 + 0.55); }
+function updateSound() {
+  if (!snd) return; const t0 = AC.currentTime, on = sndOn && mode === 'session' && !paused && sim, set = (p, v, k = 0.06) => p.setTargetAtTime(v, t0, k);
+  if (!on) { for (const n of [snd.e1, snd.e2, snd.pack, snd.crowd, snd.rain]) set(n.g.gain, 0, 0.1); return; }
+  const c = sim.cars[selCar], run = c && !c.removed && c.state !== 'garage' && c.state !== 'out' && c.state !== 'box'; trackPos(tr, c.s, c.d, P);
+  const att = clamp(70 / Math.max(1, camera.position.distanceTo(V3.set(P.x, P.y, P.z))), 0.12, 1), vn = clamp(c.v / 92, 0, 0.999) * 8, gear = Math.floor(vn), rpm = c.v < 2 ? 0.12 : 0.4 + 0.6 * (vn - gear) * (gear ? 1 : 0.6) + gear * 0.02, fq = 55 + rpm * 250;
+  set(snd.e1.o.frequency, fq, 0.03); set(snd.e2.o.frequency, fq * 0.5, 0.03); set(snd.e1.f.frequency, 500 + rpm * 3200); set(snd.e2.f.frequency, 400 + rpm * 1500);
+  set(snd.e1.g.gain, run ? (0.05 + rpm * 0.07) * att * speed ** 0 : 0); set(snd.e2.g.gain, run ? (0.05 + rpm * 0.04) * att : 0);
+  let near = 0; const tg = controls.target; for (const o of sim.cars) { if (o.removed || o.v < 8) continue; trackPos(tr, o.s, o.d, P); const dd = Math.hypot(P.x - tg.x, P.z - tg.z); if (dd < 90) near += (1 - dd / 90) * o.v / 80; }
+  set(snd.pack.g.gain, Math.min(0.22, near * 0.035), 0.15); set(snd.pack.f.frequency, 500 + Math.min(1, near / 5) * 900, 0.2);
+  set(snd.crowd.g.gain, 0.02 + (people ? people.cheer : 0) * 0.14, 0.3); set(snd.rain.g.gain, env.rain * 0.09, 0.4);
+}
 function updateHud(dt) {
   hudT -= dt; if (hudT > 0) return; hudT = 0.2;
   $('#sessName').textContent = SESS[sim.type]; $('#sessTrack').textContent = TRACKS[S.sel].name;
@@ -285,11 +320,12 @@ function updateHud(dt) {
   $('#tower').innerHTML = h;
   const c = sim.cars[selCar], e = c.e, stt = { garage: 'Au garage', grid: 'Sur la grille', track: 'En piste', pitin: 'Entrée des stands', box: 'Arrêt au stand', pitout: 'Sortie des stands', spin: 'Tête-à-queue !', out: 'Abandon' }[c.state];
   $('#card').innerHTML = `<div class="hd"><div class="num" style="background:${e.c1}">${e.num}</div><div><div class="nm">${esc(e.name)}${e.id === S.fav ? ' ★' : ''}</div><div class="mod">${CAR_TYPES.find(t => t.id === e.type).name} · ${stt}</div></div></div>
-  <div class="kv"><div><span>Position</span><b>P${c.pos}</b></div><div><span>Vitesse</span><b>${Math.round(c.v * 3.6)} km/h</b></div><div><span>Dernier tour</span><b>${fmt(c.last)}</b></div><div><span>Meilleur tour</span><b>${fmt(c.best)}</b></div><div><span>Pneus</span><b>${{ S: 'Tendres', M: 'Médiums', H: 'Durs', P: 'Pluie' }[c.tyre]} ${Math.round((1 - Math.min(1, c.wear)) * 100)}%</b></div><div><span>Points</span><b>${e.points}</b></div></div><div class="dmg"><i style="width:${Math.round(Math.min(1, c.damage) * 100)}%"></i></div>`;
+  <div class="kv"><div><span>Position</span><b>P${c.pos}</b></div><div><span>Vitesse</span><b>${Math.round(c.v * 3.6)} km/h</b></div><div><span>Dernier tour</span><b>${fmt(c.last)}</b></div><div><span>Meilleur tour</span><b>${fmt(c.best)}</b></div><div><span>Pneus</span><b>${{ S: 'Tendres', M: 'Médiums', H: 'Durs', P: 'Pluie' }[c.tyre]} ${Math.round((1 - Math.min(1, c.wear)) * 100)}%</b></div><div><span>Points</span><b>${e.points}</b></div></div><div class="dmg"><i style="width:${Math.round(Math.min(1, c.damage) * 100)}%"></i></div>${sim.type === 'race' && sim.phase === 'grid' && e.id !== S.fav ? `<button class="betBtn">★ Miser ${STAKE} 🪙 sur ${esc(e.name)}</button>` : ''}`;
   // événements
   const evs = sim.events, start = lastEv ? evs.indexOf(lastEv) + 1 : 0, tk = $('#ticker');
   for (let i = start; i < evs.length; i++) {
     const ev = evs[i]; if (ev.type === 'start') big('DÉPART !'); else if (ev.type === 'win') { big('🏁 ' + esc(ev.car.e.name), 'remporte la course'); people.cheer = 1; }
+    if (ev.type === 'crash' || ev.type === 'out') thud(0.5); else if (ev.type === 'spin') thud(0.2);
     if (ev.type === 'start' || ev.type === 'lead' || ev.type === 'crash' || ev.type === 'out') people.cheer = Math.max(people.cheer, 0.7);
     const d = document.createElement('div'); d.className = 'tk ' + ev.type; d.textContent = ev.text; tk.appendChild(d); setTimeout(() => d.remove(), 6500); while (tk.children.length > 5) tk.firstChild.remove();
   }
@@ -307,8 +343,10 @@ function showResults() {
     if (!sim.scored) {
       sim.scored = true; res.forEach((r, i) => { const e = S.entries[r.id]; if (i < POINTS.length && !(r.out && !r.finished)) e.points += POINTS[i]; if (i === 0) e.wins = (e.wins || 0) + 1; });
       if (sim.fastest) S.entries[sim.fastest.car.e.id].points += 1;
+      { const fi = res.findIndex(r => r.id === S.fav), r = res[fi], ok = fi >= 0 && !(r.out && !r.finished), gain = !ok ? 0 : fi === 0 ? 200 : fi === 1 ? 100 : fi === 2 ? 60 : fi < 10 ? STAKE : 0; if (fi >= 0) { S.coins = Math.max(0, S.coins - STAKE + gain); sim.bet = { fi, ok, net: gain - STAKE, refill: S.coins < STAKE }; if (S.coins < STAKE) S.coins = 60; } }
       S.champ.results[S.sel] = { top: res.slice(0, 3).map(r => r.id), winner: res[0].name }; save();
     }
+    if (sim.bet) { const b = sim.bet; h += `<div class="bet">🎟️ Ta mise de ${STAKE} 🪙 sur ★ ${esc(S.entries[S.fav].name)} : ${b.ok ? 'P' + (b.fi + 1) : 'abandon'} → <b>${b.net >= 0 ? '+' : ''}${b.net} 🪙</b> · Solde : <b>${S.coins} 🪙</b>${b.refill ? ' (la banque t\'offre 60 🪙 pour repartir)' : ''}</div>`; }
     h += `<div class="pod">${res.slice(0, 3).map((r, i) => `<div>${['🥇', '🥈', '🥉'][i]} ${esc(r.name)}<small>+${POINTS[i]} pts</small></div>`).join('')}</div>`;
     h += `<div class="scroll"><table><tr><th>Pos</th><th>Pilote</th><th class="r">Tours</th><th class="r">Meilleur tour</th><th class="r">Arrêts</th><th class="r">Pts</th></tr>` + res.map((r, i) => `<tr class="${r.id === S.fav ? 'fav' : ''}"><td>${r.out && !r.finished ? 'ABD' : i + 1}</td><td>${esc(r.name)}</td><td class="r">${r.laps}</td><td class="r">${fmt(r.best)}${sim.fastest && sim.fastest.car.e.id === r.id ? ' 🟣' : ''}</td><td class="r">${r.pits}</td><td class="r">${i < POINTS.length && !(r.out && !r.finished) ? POINTS[i] : ''}</td></tr>`).join('') + '</table></div>';
     const next = S.champ.results.findIndex(r => !r);
@@ -345,7 +383,7 @@ function renderTab(t) {
     const doneN = S.champ.results.filter(Boolean).length;
     el.innerHTML = `<h2>Calendrier — ${doneN}/7 manches disputées</h2><div class="cards">` + TRACKS.map((d, i) => { const tk = getTrack(i), mp = minimapPath(tk, 220, 110), r = S.champ.results[i];
       return `<div class="tcard glass${i === S.sel ? ' sel' : ''}" data-i="${i}"><div class="rd"><span>Manche ${i + 1} · ${d.flag} ${d.place}</span><span>${(tk.L / 1000 * 3).toFixed(2)} km</span></div><h3>${d.name}</h3><svg viewBox="0 0 220 110"><path d="${mp.d}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="7" stroke-linejoin="round"/><path d="${mp.d}" fill="none" stroke="${i === S.sel ? '#ff3b30' : '#fff'}" stroke-width="2.4" stroke-linejoin="round"/></svg><p>${d.desc}</p><div class="win">${r ? '🏆 ' + esc(r.winner) : '&nbsp;'}</div></div>`; }).join('') +
-      `</div><div class="launch"><button class="cta" id="goWk">Démarrer le week-end ▶</button><button class="ghost" id="goQ">Qualifications directes</button><button class="ghost" id="goR">Course directe</button><span class="hint">${S.settings.count} voitures · ${S.settings.laps} tours · favori : ★ ${esc(S.entries[S.fav].name)}</span></div>`;
+      `</div><div class="launch"><button class="cta" id="goWk">Démarrer le week-end ▶</button><button class="ghost" id="goQ">Qualifications directes</button><button class="ghost" id="goR">Course directe</button><span class="hint">${S.settings.count} voitures · ${S.settings.laps} tours · ta mise : ★ ${esc(S.entries[S.fav].name)} · 🪙 ${S.coins}</span></div>`;
     $$('.tcard').forEach(c => c.onclick = () => { S.sel = +c.dataset.i; save(); setup('practice', true); renderTab('gp'); });
     $('#goWk').onclick = () => { weekendGrid = null; startSession('practice'); }; $('#goQ').onclick = () => { weekendGrid = null; startSession('quali'); }; $('#goR').onclick = () => { weekendGrid = null; startSession('race'); };
   } else if (t === 'pilotes') {
@@ -411,6 +449,8 @@ $('#bPause').onclick = () => { paused = !paused; $('#bPause').textContent = paus
 $('#rain').oninput = e => { env.rainT = e.target.value / 100; }; $('#autoW').onchange = e => { env.auto = e.target.checked; };
 $('#hour').oninput = e => { env.hour = +e.target.value; const h = Math.floor(env.hour) % 24, m = Math.round((env.hour % 1) * 60); $('#hourLbl').textContent = h + 'h' + (m ? (m < 10 ? '0' : '') + m : ''); };
 $('#bMenu').onclick = () => openMenu(); $$('.view').forEach(b => b.onclick = () => VIEWS[b.dataset.v]()); canvas.addEventListener('pointerdown', () => { fly = null; }); canvas.addEventListener('wheel', () => { fly = null; }, { passive: true }); $('#bHelp').onclick = () => $('#help').classList.toggle('hidden'); $('#goBtn').onclick = () => { sim.startRace(); $('#goBtn').classList.add('hidden'); };
+$('#card').addEventListener('pointerdown', ev => { if (ev.target.classList.contains('betBtn') && sim) { S.fav = sim.cars[selCar].e.id; save(); hudT = 0; } });
+$('#bSnd').onclick = () => { if (!AC) initSound(); sndOn = !sndOn; if (sndOn) AC.resume(); $('#bSnd').textContent = sndOn ? '🔊' : '🔇'; };
 $('#bSkip').onclick = () => { if (!sim || sim.done) return; big('Avance rapide…'); setTimeout(() => { sim.skip(); hudT = 0; }, 60); };
 $('#tower').onclick = e => { const r = e.target.closest('.trow'); if (r) { selCar = +r.dataset.ci; camInit = false; if (camMode === 'libre') setCam('suivi'); hudT = 0; } };
 addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
@@ -448,7 +488,7 @@ function frame() {
     updateCars(dt, dtSim); people.update(dtSim || 0, T, sim); world.update(dt, T);
     for (let i = 0; i < 5; i++) world.pods[i].material.color.setHex(i < sim.lights ? 0xff1a10 : 0x300000).multiplyScalar(i < sim.lights ? 3 : 1);
     const lead = sim.order.find(c => !c.removed && c.state !== 'garage') || sim.cars[0]; trackPos(tr, lead.s, lead.d, P); heli.update(dt, V3.set(P.x, P.y, P.z));
-    if (mode === 'session') updateHud(dt);
+    if (mode === 'session') { updateHud(dt); drawMini(); } updateSound();
     scrT -= dt; if (scrT <= 0) { scrT = 1; drawScreen(); }
   }
   balloons.update(T); particles.update(dt); updateDebris(Math.min(dt * (paused ? 0 : speed), 0.1)); updateCamera(dt);
